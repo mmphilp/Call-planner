@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Requests you add for a surgeon start as pending**, like requests from the app, so you can check coverage before approving.
+- **Requests calendar.** The Requests tab has List · Calendar views. The calendar shows each request on the days it covers (red unavailable, amber prefer off, green would like call; outlined pending, filled approved), how many surgeons are still available each day (for everyone or one service's team), flags days below a level you choose, and lets you approve or deny by clicking a name.
 - **Multiple hospitals.** Add hospitals on the Services page and tick which ones each service covers (none = all). Different surgeons at each hospital: a service per hospital; one surgeon covering several: one service ticked for all of them. Surgeons who rotate tick each under *Can cover*; fair share stays combined.
 - **Weekends per hospital.** A weekend service takes over Friday nights and observed holidays only at the hospitals it covers; a hospital with no weekend service keeps its weekday teams' Friday night and holiday call. Several weekend services can split the hospitals between them.
 - **Hospital filter** on the console's calendar and grids, and in the app's Schedule tab.

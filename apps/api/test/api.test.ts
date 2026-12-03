@@ -275,7 +275,10 @@ describe('team admins and routine days', () => {
     expect((await call(surgeonTokens[1], 'GET', '/api/routine')).status).toBe(403);
 
     const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2, holidays: ['2027-09-06'] });
-    await call(adminToken, 'POST', '/api/requests', { periodId: p.id, userId: s2, type: 'unavailable', startDate: '2027-08-02', endDate: '2027-08-06' });
+    const added = await call(adminToken, 'POST', '/api/requests', { periodId: p.id, userId: s2, type: 'unavailable', startDate: '2027-08-02', endDate: '2027-08-06' });
+    // Requests the admin adds go into the list like any other, then get approved.
+    expect(added.body).toMatchObject({ status: 'pending', userId: s2 });
+    await call(adminToken, 'PATCH', `/api/requests/${added.body.id}`, { status: 'approved' });
 
     // Team admins can see drafts but not change the period itself or weekends.
     expect((await call(lead, 'GET', `/api/periods/${p.id}/schedule`)).status).toBe(200);
@@ -341,7 +344,8 @@ describe('cross-cover', () => {
     const kuo = (await call(adminToken, 'POST', '/api/users', { email: 'kuo@x.org', name: 'Kuo', password: 'password123', serviceIds: ['endo'] })).body;
     await call(adminToken, 'PUT', '/api/routine/settings', { serviceId: 'endo', weekdayMode: 'week', backupServiceId: 'general' });
     const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
-    await call(adminToken, 'POST', '/api/requests', { periodId: p.id, userId: kuo.id, type: 'unavailable', startDate: '2027-08-09', endDate: '2027-08-20' });
+    const off = await call(adminToken, 'POST', '/api/requests', { periodId: p.id, userId: kuo.id, type: 'unavailable', startDate: '2027-08-09', endDate: '2027-08-20' });
+    await call(adminToken, 'PATCH', `/api/requests/${off.body.id}`, { status: 'approved' });
 
     const opt = await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 1 });
     expect(opt.body.unassignedShiftIds).toEqual([]);

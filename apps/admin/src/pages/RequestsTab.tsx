@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { del, patch, post, type RequestRow } from '../api';
 import { useMe } from '../me';
 import type { PeriodData } from './Period';
+import { RequestsCalendar } from './RequestsCalendar';
 
 export const TYPE_LABEL: Record<RequestRow['type'], string> = {
   unavailable: 'Unavailable',
@@ -16,6 +17,7 @@ export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => 
   const p = data.schedule.period;
   const { isSuper } = useMe();
   const [filter, setFilter] = useState<'all' | RequestRow['status']>('pending');
+  const [view, setView] = useState<'list' | 'calendar'>('list');
   const [error, setError] = useState<string | null>(null);
   const outcomes = new Map(data.report.requestOutcomes.map((o) => [o.requestId, o]));
   const rows = data.requests.filter((r) => filter === 'all' || r.status === filter);
@@ -34,7 +36,16 @@ export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => 
   return (
     <>
       {error && <div className="alert error">{error}</div>}
-      <div className="card">
+      <div className="tabs" style={{ marginBottom: 12 }}>
+        <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>List</button>
+        <button className={view === 'calendar' ? 'active' : ''} onClick={() => setView('calendar')}>Calendar</button>
+      </div>
+      {view === 'calendar' && (
+        <div className="card">
+          <RequestsCalendar data={data} canDecide={isSuper} decide={(r, status) => decide(r, status)()} />
+        </div>
+      )}
+      {view === 'list' && <div className="card">
         <p className="muted small" style={{ marginTop: 0 }}>
           <b>Approved “unavailable”</b> requests are never scheduled. Pending ones, and all “prefer” requests, are honored whenever the
           schedule allows.
@@ -92,7 +103,7 @@ export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => 
             )}
           </tbody>
         </table>
-      </div>
+      </div>}
       {isSuper && <AddRequest data={data} onAdded={reload} periodStart={p.startDate} periodEnd={p.endDate} periodId={p.id} />}
     </>
   );
@@ -123,7 +134,10 @@ function AddRequest({ data, onAdded, periodId, periodStart, periodEnd }: {
   return (
     <div className="card">
       <h2>Add a request for a surgeon</h2>
-      <p className="muted small">For time off you already know about (vacation, conferences). Requests you add are approved.</p>
+      <p className="muted small">
+        For time off you already know about (vacation, conferences). It goes into the list above as pending, like a request from the
+        app; approve it there once you’ve checked coverage.
+      </p>
       {error && <div className="alert error">{error}</div>}
       <div className="row">
         <select value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })}>

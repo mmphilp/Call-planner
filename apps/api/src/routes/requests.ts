@@ -53,8 +53,9 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
     const userId = isAdmin && body.userId ? body.userId : user.id;
     const id = randomUUID();
     const now = new Date().toISOString();
-    // Admin-entered requests are approved up front.
-    const status = isAdmin && body.userId ? 'approved' : 'pending';
+    // Every request starts pending, including ones the admin adds for a
+    // surgeon: they're approved or denied with the rest, after reviewing coverage.
+    const status = 'pending';
     db.prepare(
       `INSERT INTO requests (id, period_id, user_id, type, start_date, end_date, shift_kinds, note, status, created_at, decided_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
