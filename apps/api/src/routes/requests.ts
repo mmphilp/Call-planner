@@ -70,7 +70,7 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
       body.note,
       status,
       now,
-      status === 'approved' ? now : null,
+      null, // decided when approved or denied
     );
     reply.code(201);
     return getRequest(db, id);
