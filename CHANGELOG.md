@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - **Requests you add for a surgeon start as pending**, like requests from the app, so you can check coverage before approving.
 - **Requests calendar.** The Requests tab has List · Calendar views. The calendar shows each request on the days it covers (red unavailable, amber prefer off, green would like call; outlined pending, filled approved), how many surgeons are still available each day (for everyone or one service's team), flags days below a level you choose, and lets you approve or deny by clicking a name.
