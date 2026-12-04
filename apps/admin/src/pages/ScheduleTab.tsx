@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
 import { CalendarView } from './CalendarView';
+import { OptimizeOptions, type ScheduleOption } from './OptimizeOptions';
 import { ServiceFilter, sortServices, useServiceFilter, type ServiceFilterState } from './ServiceFilter';
 import type { PeriodData } from './Period';
 
@@ -51,8 +52,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const [month, setMonth] = useState(Number(p.startDate.slice(5, 7)) - 1);
   const [highlight, setHighlight] = useState('');
   const [busy, setBusy] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<OptimizeSummary | null>(null);
+  const [options, setOptions] = useState<{ list: ScheduleOption[]; body: { serviceIds?: string[]; kinds?: string[] } } | null>(null);
   // What "optimize" and "clear" act on: the overall admin can pick any part;
   // team admins only their own teams' weekdays.
   const weekdayServices = schedule.services.filter(
@@ -120,6 +123,23 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** Work out three different schedules to compare; nothing is saved until one is picked. */
+  const compare = async () => {
+    setBusy(true);
+    setComparing(true);
+    setError(null);
+    setSummary(null);
+    try {
+      const res = await post<{ options: ScheduleOption[] }>(`/api/periods/${p.id}/optimize/options`, scopeBody);
+      setOptions({ list: res.options, body: scopeBody });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      setComparing(false);
     }
   };
 
@@ -232,6 +252,12 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
               {busy ? 'Optimizing…' : `Optimize ${scopes.length === 1 && scope ? scope.label.toLowerCase() : ''}`.trim()}
             </button>
           )}
+          {scopes.length > 0 && (
+            <button disabled={!editable || busy || !scope} onClick={compare} title="Work out three different schedules and pick one">
+              {comparing ? 'Working out options…' : 'Compare 3 options'}
+            </button>
+          )}
+          {comparing && <span className="muted small">This runs the optimizer several times and can take 10–20 seconds.</span>}
           {isViewer && <span className="muted small">View only</span>}
           {editable && schedule.assignments.length > 0 && scope && (
             <button
@@ -279,6 +305,19 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
           Picking someone by hand locks that assignment, so re-optimizing works around it. Red outlines break a rule; hover for details.
         </p>
       </div>
+
+      {options && (
+        <OptimizeOptions
+          data={data}
+          options={options.list}
+          scopeBody={options.body}
+          onCancel={() => setOptions(null)}
+          onDone={() => {
+            setOptions(null);
+            reload();
+          }}
+        />
+      )}
 
       <div className="row no-print" style={{ marginBottom: 8 }}>
         <button className={view === 'calendar' ? 'primary' : ''} onClick={() => setView('calendar')}>Calendar</button>

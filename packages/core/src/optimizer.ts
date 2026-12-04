@@ -23,6 +23,14 @@ export interface OptimizeInput {
   backups?: Record<string, string>;
   /** userId → names of holidays they covered last time each came round (rotated away from). */
   holidayHistory?: Record<string, string[]>;
+  /**
+   * userId → shifts per kind to add to (or, negative, take off) their fair
+   * share, e.g. to even out call over a calendar year. Each pool's total is
+   * kept the same.
+   */
+  targetAdjust?: Record<string, Partial<Record<ShiftKind, number>>>;
+  /** userId → date of their last weekend (Friday) before these shifts, for spacing. */
+  lastWeekend?: Record<string, string>;
 }
 
 export interface SurgeonStats {
@@ -102,6 +110,12 @@ class Model {
   holidayTargets = new Map<string, number>();
 
   backups: Record<string, string>;
+  /** Per surgeon: ideal days between weekends for an even spread (0 = no preference). */
+  idealWeekendGap = new Map<string, number>();
+  /** Per surgeon: start (minutes) of their last weekend before these shifts. */
+  lastWeekendMin = new Map<string, number>();
+  /** Per shift: index of the shift that is "next in turn" on the same team (next working day or week), if any. */
+  nextInTurn: number[];
 
   constructor(input: OptimizeInput) {
     this.rules = mergeRules(input.rules);
@@ -173,8 +187,44 @@ class Model {
           this.targets.get(u.id)![kind] = (shifts.length * u.fte) / totalFte;
           this.holidayTargets.set(u.id, this.holidayTargets.get(u.id)! + (holidayCount * u.fte) / totalFte);
         }
+        // Carry-over (e.g. from earlier in the year): shift shares between
+        // members, keeping the pool's total, and never below zero.
+        const adj = input.targetAdjust;
+        if (adj && members.some((u) => adj[u.id]?.[kind])) {
+          const raw = members.map((u) => this.targets.get(u.id)![kind] + (adj[u.id]?.[kind] ?? 0));
+          const excess = (raw.reduce((a, b) => a + b, 0) - shifts.length) / totalFte;
+          members.forEach((u, k) => {
+            this.targets.get(u.id)![kind] = Math.max(0, raw[k] - excess * u.fte);
+          });
+        }
       }
     }
+
+    // Even weekend spread: with N weekends to cover in the span, someone due
+    // n of them would ideally have about span / n days between each.
+    const fridays = this.info.filter(({ shift }) => isWeekendBlock(shift)).map((s) => s.startMin);
+    if (fridays.length) {
+      const span = (Math.max(...fridays) - Math.min(...fridays)) / 1440 + 7;
+      for (const u of input.surgeons) {
+        const n = this.targets.get(u.id)!.weekend;
+        if (n >= 1) this.idealWeekendGap.set(u.id, Math.max((this.rules.minWeekendsOffBetween + 1) * 7, span / n));
+      }
+    }
+    for (const [u, d] of Object.entries(input.lastWeekend ?? {})) this.lastWeekendMin.set(u, toMinutes(`${d}T17:00`));
+
+    // Taking turns: for each weekday shift, the same team's same shift on the
+    // next working day (Friday → Monday), or the next week for week-long units.
+    const weekLong = ({ startMin, endMin }: ShiftInfo) => endMin - startMin > 3 * 1440;
+    const key = (s: ShiftInfo, date: string) =>
+      weekLong(s) ? `${s.shift.serviceId}|week|${weekStart(date)}` : `${s.shift.serviceId}|${s.shift.kind}|${date}`;
+    const slot = new Map<string, number>();
+    this.info.forEach((s, i) => slot.set(key(s, s.shift.date), i));
+    this.nextInTurn = this.info.map((s) => {
+      if (s.shift.kind === 'weekend') return -1;
+      let next = addDays(s.shift.date, weekLong(s) ? 7 : 1);
+      if (!weekLong(s)) while (dayOfWeek(next) % 6 === 0) next = addDays(next, 1);
+      return slot.get(key(s, next)) ?? -1;
+    });
   }
 
   /**
@@ -232,7 +282,7 @@ class Model {
     }
     // Spacing applies to real weekends; a mid-week holiday block (e.g.
     // Thanksgiving) is kept apart from the next weekend by the rest rule.
-    const weekends = list.filter((i) => this.info[i].shift.kind === 'weekend' && dayOfWeek(this.info[i].shift.date) === 5);
+    const weekends = list.filter((i) => isWeekendBlock(this.info[i].shift));
     const minGapDays = (r.minWeekendsOffBetween + 1) * 7;
     for (let i = 1; i < weekends.length; i++) {
       const a = this.info[weekends[i - 1]];
@@ -282,6 +332,28 @@ class Model {
       const mixed = prev.shift.relaxed || cur.shift.relaxed;
       if (!mixed && (cur.startMin - prev.endMin) / 60 < r.preferredRestHours) cost += r.weights.shortRest;
     }
+
+    // Take turns: the same team's call on two working days (or weeks) in a
+    // row. Time off (a request costs more than this) can still force it.
+    if (r.weights.alternate) {
+      const mine = new Set(list);
+      for (const i of list) if (this.nextInTurn[i] >= 0 && mine.has(this.nextInTurn[i])) cost += r.weights.alternate;
+    }
+
+    // Spread weekends out: each gap shorter than an even spread costs more the shorter it is.
+    const ideal = this.idealWeekendGap.get(userId);
+    if (ideal && r.weights.weekendSpread) {
+      let prevMin = this.lastWeekendMin.get(userId);
+      for (const i of list) {
+        if (!isWeekendBlock(this.info[i].shift)) continue;
+        const at = this.info[i].startMin;
+        if (prevMin !== undefined && at > prevMin) {
+          const short = (ideal - Math.round((at - prevMin) / 1440)) / 7;
+          if (short > 0) cost += r.weights.weekendSpread * short * short;
+        }
+        prevMin = at;
+      }
+    }
     return { soft: cost, hard: this.hardViolations(list).length };
   }
 }
@@ -311,6 +383,11 @@ function pools(surgeons: Surgeon[], shifts: Shift[]): { members: Surgeon[]; shif
     if (first) out.get(find(first))!.members.push(u);
   }
   return [...out.values()];
+}
+
+/** A real weekend (the Friday-to-Monday block), not a mid-week holiday block. */
+function isWeekendBlock(shift: Shift): boolean {
+  return shift.kind === 'weekend' && dayOfWeek(shift.date) === 5;
 }
 
 /** Does a request's date range (and shift-kind filter) touch this shift? */

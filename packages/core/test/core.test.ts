@@ -428,3 +428,57 @@ describe('holidays', () => {
     }
   });
 });
+
+describe('spacing and taking turns', () => {
+  const { start, end } = halfYearRange(2027, 1);
+  const gen: Service = { id: 'gen', name: 'General', coversWeekdayDay: true, coversWeekdayNight: true, coversWeekend: true };
+  const weekendDates = (assignments: { shiftId: string; userId: string }[], u: string) =>
+    assignments.filter((a) => a.userId === u && a.shiftId.includes(':weekend:')).map((a) => a.shiftId.slice(-10)).sort();
+  const weeksBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 6048e5);
+
+  it('spreads each surgeon’s weekends out evenly', () => {
+    const team = surgeons(10, ['gen']);
+    const result = optimizeSchedule({ shifts: generateShifts({ start, end, services: [gen] }), surgeons: team, requests: [], seed: 3 });
+    expect(result.violations).toEqual([]);
+    const gaps = team.flatMap((u) => {
+      const d = weekendDates(result.assignments, u.id);
+      return d.slice(1).map((x, i) => weeksBetween(d[i], x));
+    });
+    // 26 weekends over 10 surgeons: about 10 weeks apart; never closer than 6.
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(6);
+  });
+
+  it('counts the gap from the last weekend of the previous schedule', () => {
+    const team = surgeons(10, ['gen']);
+    const lastWeekend = { u1: '2026-12-25' };
+    const result = optimizeSchedule({ shifts: generateShifts({ start, end, services: [gen] }), surgeons: team, requests: [], lastWeekend, seed: 3 });
+    expect(weeksBetween('2026-12-25', weekendDates(result.assignments, 'u1')[0])).toBeGreaterThanOrEqual(5);
+  });
+
+  it('alternates a two-surgeon team day by day, except around time off', () => {
+    const small: Service = { id: 'crs', name: 'Colorectal', coversWeekdayDay: true, coversWeekdayNight: false, coversWeekend: false, weekdayRules: false };
+    const two: Surgeon[] = [
+      { id: 'a', name: 'A', fte: 1, serviceIds: ['crs'] },
+      { id: 'b', name: 'B', fte: 1, serviceIds: ['crs'] },
+    ];
+    const shifts = applyTeamRules(generateShifts({ start, end, services: [small] }), [small]);
+    const away: CallRequest = { id: 'r', userId: 'a', type: 'unavailable', status: 'approved', startDate: '2027-02-08', endDate: '2027-02-10' };
+    const result = optimizeSchedule({ shifts, surgeons: two, requests: [away], seed: 1 });
+    const seq = [...result.assignments].sort((x, y) => x.shiftId.localeCompare(y.shiftId)).map((a) => a.userId).join('');
+    // Three in a row only where A is away for three days.
+    expect(Math.max(...seq.match(/a+|b+/g)!.map((x) => x.length))).toBeLessThanOrEqual(3);
+    expect(seq.match(/(aaa|bbb)/g)?.length ?? 0).toBeLessThanOrEqual(1);
+  });
+
+  it('evens out call over the year with a carry-over', () => {
+    const team = surgeons(10, ['gen']);
+    // u1 did two weekends too many earlier in the year; u2 two too few.
+    const targetAdjust = { u1: { weekend: -2 }, u2: { weekend: 2 } };
+    const shifts = generateShifts({ start: '2027-07-01', end: '2027-12-31', services: [gen] });
+    const result = optimizeSchedule({ shifts, surgeons: team, requests: [], targetAdjust, seed: 2 });
+    const st = new Map(result.stats.map((s) => [s.userId, s]));
+    expect(st.get('u2')!.counts.weekend - st.get('u1')!.counts.weekend).toBeGreaterThanOrEqual(3);
+    // The total to share out is unchanged.
+    expect(result.stats.reduce((n, s) => n + s.targets.weekend, 0)).toBeCloseTo(shifts.filter((s) => s.kind === 'weekend').length, 0);
+  });
+});

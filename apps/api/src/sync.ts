@@ -1,4 +1,14 @@
-import { applyTeamRules, backupMap, coverFromBackup, evaluateSchedule, generateShifts, type Assignment } from '@call-planner/core';
+import {
+  addDays,
+  applyTeamRules,
+  backupMap,
+  coverFromBackup,
+  evaluateSchedule,
+  generateShifts,
+  SHIFT_KINDS,
+  type Assignment,
+  type ShiftKind,
+} from '@call-planner/core';
 import { transaction, type Db } from './db';
 import { bridgeDays } from './holidays';
 import { callPool, listAssignments, listPeriods, listRequests, listServices, listShifts, poolShifts, type Period } from './repo';
@@ -69,15 +79,75 @@ export function syncUnpublished(db: Db) {
   for (const p of listPeriods(db)) if (p.status !== 'published' && !p.publishedServiceIds.length) regenerate(db, p);
 }
 
+export type Carry = Record<string, Record<ShiftKind, number>>;
+
+/**
+ * Calendar-year balance: for each surgeon, how many shifts of each kind they
+ * did over (+) or under (−) their fair share in this year's earlier schedules
+ * (e.g. January–June when this is July–December).
+ */
+export function yearCarry(db: Db, p: Period): Carry {
+  const earlier = listPeriods(db).filter((q) => q.id !== p.id && q.year === p.year && q.endDate < p.startDate);
+  const out: Carry = {};
+  if (!earlier.length) return out;
+  const services = listServices(db);
+  const surgeons = callPool(db);
+  for (const q of earlier) {
+    // Only shifts someone took count: a schedule not filled in yet (or
+    // locum-covered shifts) shouldn't count as everyone being under.
+    const assignments = listAssignments(db, q.id);
+    const taken = new Set(assignments.map((a) => a.shiftId));
+    const { stats } = evaluateSchedule({
+      backups: backupMap(services),
+      shifts: applyTeamRules(poolShifts(db, q.id), services).filter((s) => taken.has(s.id)),
+      surgeons,
+      requests: listRequests(db, { periodId: q.id }),
+      rules: q.rules,
+      assignments,
+    });
+    for (const st of stats) {
+      const c = (out[st.userId] ??= { day: 0, night: 0, weekend: 0 });
+      for (const k of SHIFT_KINDS) c[k] += st.counts[k] - st.targets[k];
+    }
+  }
+  for (const c of Object.values(out)) for (const k of SHIFT_KINDS) c[k] = Math.round(c[k] * 10) / 10;
+  return out;
+}
+
+/** Fair-share adjustment that evens out the year: take back what was over, give back what was under. */
+export function carryAdjust(carry: Carry): Record<string, Record<ShiftKind, number>> {
+  return Object.fromEntries(
+    Object.entries(carry).map(([u, c]) => [u, { day: -c.day, night: -c.night, weekend: -c.weekend }]),
+  );
+}
+
+/** Each surgeon's last weekend (Friday) in the ten weeks before this schedule starts, for spacing weekends out. */
+export function lastWeekends(db: Db, p: Period): Record<string, string> {
+  const rows = db
+    .prepare(
+      `SELECT a.user_id AS userId, MAX(s.date) AS date FROM assignments a JOIN shifts s ON s.id = a.shift_id
+       WHERE s.kind = 'weekend' AND strftime('%w', s.date) = '5' AND s.date < ? AND s.date >= ?
+       GROUP BY a.user_id`,
+    )
+    .all(p.startDate, addDays(p.startDate, -70)) as { userId: string; date: string }[];
+  return Object.fromEntries(rows.map((r) => [r.userId, r.date]));
+}
+
 /** Rule check, fairness and request outcomes for a period (optionally with different assignments). */
 export function evaluatePeriod(db: Db, p: Period, assignments: Assignment[] = listAssignments(db, p.id)) {
   const services = listServices(db);
-  return evaluateSchedule({
-    backups: backupMap(services),
-    shifts: applyTeamRules(poolShifts(db, p.id), services),
-    surgeons: callPool(db),
-    requests: listRequests(db, { periodId: p.id }),
-    rules: p.rules,
-    assignments,
-  });
+  const carry = yearCarry(db, p);
+  return {
+    ...evaluateSchedule({
+      backups: backupMap(services),
+      shifts: applyTeamRules(poolShifts(db, p.id), services),
+      surgeons: callPool(db),
+      requests: listRequests(db, { periodId: p.id }),
+      rules: p.rules,
+      assignments,
+      targetAdjust: carryAdjust(carry),
+    }),
+    /** Over (+) / under (−) fair share from this year's earlier schedules; already counted in the targets. */
+    carry,
+  };
 }

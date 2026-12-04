@@ -57,10 +57,20 @@ export function planWeeks(input: OptimizeInput & { services: Service[] }): Assig
     // giving the same surgeon two weeks in a row.
     rules: { ...input.rules, preferredSpacingDays: 14 },
     holidayHistory: input.holidayHistory,
+    // Carry-over is counted in shifts; here each unit is a week of them.
+    targetAdjust: input.targetAdjust && weekAdjust(input.targetAdjust, units.length, groups),
     seed: input.seed,
   });
 
   return result.assignments.flatMap((a) =>
     groups.get(a.shiftId)!.map((s) => ({ shiftId: s.id, userId: a.userId, locked: true })),
+  );
+}
+
+/** Turn a per-shift carry-over (weekday days + nights) into whole weeks for week-long units. */
+function weekAdjust(adjust: NonNullable<OptimizeInput['targetAdjust']>, unitCount: number, groups: Map<string, Shift[]>) {
+  const perWeek = [...groups.values()].reduce((n, l) => n + l.length, 0) / unitCount;
+  return Object.fromEntries(
+    Object.entries(adjust).map(([u, a]) => [u, { day: ((a.day ?? 0) + (a.night ?? 0)) / perWeek }]),
   );
 }

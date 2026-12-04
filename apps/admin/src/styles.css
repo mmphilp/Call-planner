@@ -153,7 +153,18 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .form-grid > *, .form-grid fieldset { min-width: 0; }
 .form-grid input, .form-grid select { max-width: 100%; }
 
+/* Optimizer options side by side */
+.opt-grid { display: grid; gap: 12px; }
+.opt-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.opt-metrics { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: 13px; }
+.opt-metrics dt { color: var(--muted); }
+.opt-metrics dd { margin: 0; text-align: right; font-weight: 600; }
+.opt-metrics dd.opt-best { color: var(--ok); }
+.opt-metrics dd.opt-best::before { content: '✓ '; }
+.bad-text { color: var(--bad); }
+
 @media (max-width: 760px) {
+  .opt-grid { grid-template-columns: 1fr !important; }
   .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { flex-direction: row; align-items: center; overflow-x: auto; padding: 8px; border-right: none; border-bottom: 1px solid var(--border); }
   .sidebar > * { white-space: nowrap; flex-shrink: 0; }

@@ -741,7 +741,7 @@ describe('viewer role and shift trades', () => {
     expect(who.get(w1)).toBe(c);
 
     // Swap: c swaps that weekend for someone else's, who declines then accepts a new proposal.
-    const w2 = [...who.entries()].find(([id, u]) => id.includes(':weekend:') && id > 'general:weekend:2027-09' && u !== c)![0] as string;
+    const w2 = [...who.entries()].find(([id, u]) => id.includes(':weekend:') && id > 'general:weekend:2027-09' && u !== c && u !== a)![0] as string;
     const b = who.get(w2) as string;
     const swap = (await call(tokenOf(c), 'POST', '/api/trades', { shiftId: w1, kind: 'swap', theirShiftId: w2 })).body;
     expect(swap).toMatchObject({ status: 'proposed', to: { id: b } });
@@ -853,4 +853,46 @@ describe('full scheduling workflow', () => {
     const types = new Set(report.body.violations.map((v: any) => v.type));
     expect(types).toEqual(new Set(['rest', 'ineligible', 'unassigned']));
   });
+});
+
+describe('schedule options and the calendar year', () => {
+  it('offers three different schedules and saves only the one picked', async () => {
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 1 });
+    const res = await call(adminToken, 'POST', `/api/periods/${p.id}/optimize/options`, { kinds: ['weekend'] });
+    expect(res.status).toBe(200);
+    const { options } = res.body;
+    expect(options).toHaveLength(3);
+    expect(options[0].cost).toBeLessThanOrEqual(options[1].cost);
+    expect(options[1].changedFromBest).toBeGreaterThan(0);
+    expect(options[0].weekends.minGapWeeks).toBeGreaterThanOrEqual(4);
+    expect(options[0].requests).toEqual({ honored: 0, total: 0 });
+    // Nothing saved yet.
+    expect((await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body.assignments).toEqual([]);
+
+    const pick = options[1];
+    const applied = await call(adminToken, 'POST', `/api/periods/${p.id}/optimize/apply`, { kinds: ['weekend'], assignments: pick.assignments });
+    expect(applied.status).toBe(200);
+    expect(applied.body.unassignedShiftIds).toEqual([]);
+    const sched = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    const who = new Map(sched.assignments.map((a: any) => [a.shiftId, a.userId]));
+    expect(pick.assignments.every((a: any) => who.get(a.shiftId) === a.userId)).toBe(true);
+    // Only weekends were in scope.
+    expect(sched.assignments.every((a: any) => a.shiftId.includes(':weekend:'))).toBe(true);
+  }, 60_000);
+
+  it('carries January–June imbalance into July–December', async () => {
+    const { body: h1 } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 1 });
+    const { body: h2 } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    const sched = (await call(adminToken, 'GET', `/api/periods/${h1.id}/schedule`)).body;
+    const s1 = sched.people.find((x: any) => x.name === 'Surgeon 1').id;
+    // Surgeon 1 takes the first six weekends of the year by hand.
+    for (const s of sched.shifts.filter((x: any) => x.kind === 'weekend').slice(0, 12).filter((_: any, i: number) => i % 2 === 0)) {
+      await call(adminToken, 'PUT', `/api/periods/${h1.id}/assignments/${s.id}`, { userId: s1 });
+    }
+    const rep = (await call(adminToken, 'GET', `/api/periods/${h2.id}/report`)).body;
+    expect(rep.carry[s1].weekend).toBeGreaterThan(2);
+    const st = rep.stats.find((x: any) => x.userId === s1);
+    const other = rep.stats.find((x: any) => x.userId !== s1);
+    expect(st.targets.weekend).toBeLessThan(other.targets.weekend);
+  }, 30_000);
 });

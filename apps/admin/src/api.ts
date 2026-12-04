@@ -1,4 +1,5 @@
 import type {
+  ShiftKind,
   Assignment,
   CallRequest,
   Rules,
@@ -168,6 +169,8 @@ export interface Report {
   stats: SurgeonStats[];
   requestOutcomes: RequestOutcome[];
   violations: Violation[];
+  /** Over (+) / under (−) fair share from this year's earlier schedules, per surgeon and kind; already in the targets. */
+  carry?: Record<string, Record<ShiftKind, number>>;
 }
 
 const TOKEN_KEY = 'call-planner-token';

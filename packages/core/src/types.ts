@@ -109,6 +109,13 @@ export interface Rules {
     shortRest: number;
     /** Cost of giving someone a holiday they covered the last time it came round. */
     holidayRepeat: number;
+    /**
+     * Spreading each surgeon's weekends out: cost per pair of weekends closer
+     * together than an even spread would put them (grows with the shortfall).
+     */
+    weekendSpread: number;
+    /** Cost of the same surgeon taking a team's weekday call on two working days (or weeks) in a row. */
+    alternate: number;
   };
   /** Relative burden of each kind when balancing workload. */
   kindWeights: Record<ShiftKind, number>;
@@ -129,6 +136,8 @@ export const DEFAULT_RULES: Rules = {
     holiday: 10,
     shortRest: 250,
     holidayRepeat: 150,
+    weekendSpread: 6,
+    alternate: 40,
   },
   kindWeights: { day: 1, night: 1.5, weekend: 3 },
 };

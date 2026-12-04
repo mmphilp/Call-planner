@@ -120,12 +120,17 @@ function Breakdown({ data, view, hospitals }: { data: PeriodData; view: 'service
 
 const KIND: Record<ShiftKind, string> = { day: 'Days', night: 'Nights', weekend: 'Weekends' };
 
-function Count({ value, target }: { value: number; target: number }) {
+function Count({ value, target, carry }: { value: number; target: number; carry?: number }) {
   const off = value - target;
   const cls = Math.abs(off) <= 1 ? '' : off > 0 ? 'badge warn' : 'badge';
+  const carried = carry && Math.abs(carry) >= 0.5 ? carry : 0;
+  const note = carried
+    ? ` (${carried > 0 ? `${carried} fewer` : `${-carried} more`} than an even split, to balance ${carried > 0 ? 'extra' : 'lighter'} call earlier this year)`
+    : '';
   return (
-    <span className={cls} title={`Fair share: ${target}`}>
+    <span className={cls} title={`Fair share: ${target}${note}`}>
       {value} <span className="muted small">/ {target}</span>
+      {carried ? <div className="small muted">{carried > 0 ? `−${Math.round(carried * 10) / 10}` : `+${Math.round(-carried * 10) / 10}`} year</div> : null}
     </span>
   );
 }
@@ -139,6 +144,7 @@ export function FairnessTab({ data }: { data: PeriodData }) {
   const [view, setView] = useState<View>('total');
   const hospitals = useLoad(() => get<Hospital[]>('/api/hospitals')).data ?? [];
   const usesHospitals = data.schedule.services.some((s) => s.hospitalIds?.length);
+  const hasCarry = Object.values(report.carry ?? {}).some((c) => SHIFT_KINDS.some((k) => Math.abs(c[k]) >= 0.5));
 
   if (!data.schedule.assignments.length) {
     return <div className="card muted">Generate a schedule to see how call is shared out.</div>;
@@ -189,7 +195,7 @@ export function FairnessTab({ data }: { data: PeriodData }) {
                 <td>{s.name}</td>
                 <td className="num">{fte.get(s.userId)}</td>
                 {SHIFT_KINDS.map((k) => (
-                  <td key={k} className="num"><Count value={s.counts[k]} target={s.targets[k]} /></td>
+                  <td key={k} className="num"><Count value={s.counts[k]} target={s.targets[k]} carry={report.carry?.[s.userId]?.[k]} /></td>
                 ))}
                 <td className="num"><Count value={s.holidays} target={s.holidayTarget} /></td>
                 <td className="num">{s.counts.day + s.counts.night + s.counts.weekend}</td>
@@ -198,7 +204,11 @@ export function FairnessTab({ data }: { data: PeriodData }) {
           </tbody>
         </table>
       </div>
-      <p className="muted small">Each cell shows shifts assigned / fair share for that surgeon’s FTE. More than one shift over is highlighted.</p>
+      <p className="muted small">
+        Each cell shows shifts assigned / fair share for that surgeon’s FTE. More than one shift over is highlighted.
+        {hasCarry &&
+          ' Fair shares include a carry-over from earlier schedules this year (“−1 year” = one fewer here because they did one extra before), so call evens out over the calendar year.'}
+      </p>
       </>
       )}
 

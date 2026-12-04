@@ -13,6 +13,7 @@ import {
   weekStart,
   type Assignment,
   type Half,
+  type OptimizeResult,
   type Shift,
   type ShiftKind,
 } from '@call-planner/core';
@@ -21,7 +22,7 @@ import { z } from 'zod';
 import { transaction, type Db } from '../db';
 import { calendarHolidays, defaultHolidays, nameShifts, normalizeHolidays } from '../holidays';
 import { changedShiftIds, holderOf, logShiftChange, logStatus, snapshotOnPublish } from '../changelog';
-import { evaluatePeriod, regenerate as syncRegenerate, refreshCover as syncRefreshCover, shiftsOutOfDate } from '../sync';
+import { carryAdjust, evaluatePeriod, lastWeekends, yearCarry, regenerate as syncRegenerate, refreshCover as syncRefreshCover, shiftsOutOfDate } from '../sync';
 import { canEditShift, canView, dateStr, httpError, me, parse, requireAdmin, requireScheduler, requireViewer } from '../http';
 import {
   callPool,
@@ -343,9 +344,11 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     return out;
   };
 
-  app.post<{ Params: { id: string } }>('/api/periods/:id/optimize', async (req) => {
-    const p = editablePeriod(req, req.params.id, { teamAdmins: true });
-    const body = parse(scopeBody.extend({ seed: z.number().int().optional() }), req.body);
+  /**
+   * Work out a schedule for the shifts in scope without saving it. Everything
+   * outside the scope (and locked shifts in it) stays as it is.
+   */
+  const planFor = (req: FastifyRequest, p: Period, body: z.infer<typeof scopeBody>) => {
     // Services already published on their own are left as they are.
     const scopeOf = scopeFor(me(req), body);
     const inScope = (s: { serviceId: string; kind: ShiftKind }) => scopeOf(s) && !isLive(p, s.serviceId);
@@ -355,7 +358,6 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     const services = listServices(db);
     const all = nameShifts(applyTeamRules(poolShifts(db, p.id), services), p.holidays);
     const requests = listRequests(db, { periodId: p.id });
-    const seed = body.seed ?? Math.floor(Math.random() * 1e9);
     // Cross-cover is recomputed afterwards, so leave it out of the plan.
     const current = listAssignments(db, p.id).filter((a) => inPool.has(a.userId) && a.source !== 'backup');
     const byShift = new Map(current.map((a) => [a.shiftId, a]));
@@ -367,48 +369,169 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     const fixed = current.filter((a) => shiftById.has(a.shiftId) && !scopedIds.has(a.shiftId));
     const lockedInScope = current.filter((a) => a.locked && scopedIds.has(a.shiftId));
     const open = scoped.filter((s) => !byShift.get(s.id)?.locked);
-    // Week-long teams first: whole weeks to one surgeon where possible.
-    const history = lastHolidayCover(p);
-    const weeks = planWeeks({ shifts: open, surgeons: pool, requests, rules: p.rules, services, seed, holidayHistory: history });
-    const weekIds = new Set(weeks.map((a) => a.shiftId));
-    const routine = routineFor(open.filter((s) => !weekIds.has(s.id)), p.id, inPool);
     const fixedIds = new Set(fixed.map((a) => a.shiftId));
-    const result = optimizeSchedule({
-      shifts: all.filter((s) => inScope(s) || fixedIds.has(s.id)),
+    const common = {
       surgeons: pool,
       requests,
       rules: p.rules,
-      locked: [...fixed.map((a) => ({ ...a, locked: true })), ...lockedInScope, ...weeks, ...routine],
-      backups: backupMap(services),
-      holidayHistory: history,
-      seed,
-    });
-    // Week and routine picks are stored unlocked, so they're re-planned next time.
-    const routineIds = new Set([...routine, ...weeks].map((a) => a.shiftId));
-    transaction(db, () => {
-      const del = db.prepare('DELETE FROM assignments WHERE shift_id = ? AND locked = 0');
-      for (const id of scopedIds) del.run(id);
-      const ins = db.prepare('INSERT OR IGNORE INTO assignments (shift_id, user_id, locked) VALUES (?, ?, 0)');
-      for (const a of result.assignments) {
-        if (scopedIds.has(a.shiftId) && (!a.locked || routineIds.has(a.shiftId))) ins.run(a.shiftId, a.userId);
-      }
-    });
-    refreshCover(p.id);
-    const filled = new Set(listAssignments(db, p.id).map((a) => a.shiftId));
-    return {
-      ...report(p),
-      unassignedShiftIds: scoped.filter((s) => !filled.has(s.id)).map((s) => s.id),
-      coverCount: listAssignments(db, p.id).filter((a) => a.source === 'backup' && scopedIds.has(a.shiftId)).length,
-      routineCount: routine.length,
-      weekCount: new Set(
+      holidayHistory: lastHolidayCover(p),
+      // Even out the calendar year, and space weekends from the last schedule's.
+      targetAdjust: carryAdjust(yearCarry(db, p)),
+      lastWeekend: lastWeekends(db, p),
+    };
+
+    const run = (seed: number) => {
+      // Week-long teams first: whole weeks to one surgeon where possible.
+      const weeks = planWeeks({ ...common, shifts: open, services, seed });
+      const weekIds = new Set(weeks.map((a) => a.shiftId));
+      const routine = routineFor(open.filter((s) => !weekIds.has(s.id)), p.id, inPool);
+      const result = optimizeSchedule({
+        ...common,
+        shifts: all.filter((s) => inScope(s) || fixedIds.has(s.id)),
+        locked: [...fixed.map((a) => ({ ...a, locked: true })), ...lockedInScope, ...weeks, ...routine],
+        backups: backupMap(services),
+        seed,
+      });
+      // Week and routine picks are stored unlocked, so they're re-planned next time.
+      const replanned = new Set([...routine, ...weeks].map((a) => a.shiftId));
+      const toSave = result.assignments.filter((a) => scopedIds.has(a.shiftId) && (!a.locked || replanned.has(a.shiftId)));
+      const weekCount = new Set(
         weeks.map((a) => {
           const s = shiftById.get(a.shiftId)!;
           return `${s.serviceId}|${weekStart(s.date)}`;
         }),
-      ).size,
-      cost: result.cost,
+      ).size;
+      return { seed, result, toSave, routineCount: routine.length, weekCount };
+    };
+    return { run, scoped, scopedIds, shiftById, requests, inPool };
+  };
+
+  /** Replace the unlocked assignments in scope with these. */
+  const savePlan = (p: Period, scopedIds: Set<string>, assignments: { shiftId: string; userId: string }[]) => {
+    transaction(db, () => {
+      const del = db.prepare('DELETE FROM assignments WHERE shift_id = ? AND locked = 0');
+      for (const id of scopedIds) del.run(id);
+      const ins = db.prepare('INSERT OR IGNORE INTO assignments (shift_id, user_id, locked) VALUES (?, ?, 0)');
+      for (const a of assignments) if (scopedIds.has(a.shiftId)) ins.run(a.shiftId, a.userId);
+    });
+    refreshCover(p.id);
+    const filled = new Set(listAssignments(db, p.id).map((a) => a.shiftId));
+    return {
+      unassignedShiftIds: [...scopedIds].filter((id) => !filled.has(id)),
+      coverCount: listAssignments(db, p.id).filter((a) => a.source === 'backup' && scopedIds.has(a.shiftId)).length,
+    };
+  };
+
+  app.post<{ Params: { id: string } }>('/api/periods/:id/optimize', async (req) => {
+    const p = editablePeriod(req, req.params.id, { teamAdmins: true });
+    const body = parse(scopeBody.extend({ seed: z.number().int().optional() }), req.body);
+    const plan = planFor(req, p, body);
+    const out = plan.run(body.seed ?? Math.floor(Math.random() * 1e9));
+    const saved = savePlan(p, plan.scopedIds, out.toSave);
+    return { ...report(p), ...saved, routineCount: out.routineCount, weekCount: out.weekCount, cost: out.result.cost };
+  });
+
+  /**
+   * Several candidate schedules for the same scope, best first, with what
+   * each means for time off, weekend spacing and balance. Nothing is saved:
+   * pick one with /optimize/apply.
+   */
+  app.post<{ Params: { id: string } }>('/api/periods/:id/optimize/options', async (req) => {
+    const p = editablePeriod(req, req.params.id, { teamAdmins: true });
+    const body = parse(scopeBody.extend({ count: z.number().int().min(1).max(5).optional() }), req.body);
+    const plan = planFor(req, p, body);
+    const want = body.count ?? 3;
+    const base = Math.floor(Math.random() * 1e9);
+    const runs = Array.from({ length: want + 2 }, (_, k) => plan.run(base + k * 7919)).sort((a, b) => a.result.cost - b.result.cost);
+    // Keep options that differ: a run that changes few shifts from a kept one is skipped.
+    const kept: typeof runs = [];
+    const differs = (a: (typeof runs)[number], b: (typeof runs)[number]) => {
+      const mine = new Map(a.toSave.map((x) => [x.shiftId, x.userId]));
+      return b.toSave.filter((x) => mine.get(x.shiftId) !== x.userId).length;
+    };
+    const minDiff = Math.max(2, Math.round(plan.scoped.length * 0.03));
+    for (const r of runs) if (kept.length < want && kept.every((k) => differs(k, r) >= minDiff)) kept.push(r);
+    for (const r of runs) if (kept.length < want && !kept.includes(r)) kept.push(r);
+
+    const scopedWeekends = plan.scoped.some((s) => s.kind === 'weekend');
+    return {
+      options: kept.map((r, k) => ({
+        rank: k + 1,
+        cost: r.result.cost,
+        assignments: r.toSave.map(({ shiftId, userId }) => ({ shiftId, userId })),
+        changedFromBest: k === 0 ? 0 : differs(kept[0], r),
+        unassigned: plan.scoped.filter((s) => !r.result.assignments.some((a) => a.shiftId === s.id)).length,
+        ...optionMetrics(r.result, plan, scopedWeekends),
+      })),
     };
   });
+
+  app.post<{ Params: { id: string } }>('/api/periods/:id/optimize/apply', async (req) => {
+    const p = editablePeriod(req, req.params.id, { teamAdmins: true });
+    const body = parse(
+      scopeBody.extend({ assignments: z.array(z.object({ shiftId: z.string(), userId: z.string() })).max(20_000) }),
+      req.body,
+    );
+    const plan = planFor(req, p, body);
+    const locked = new Set(listAssignments(db, p.id).filter((a) => a.locked).map((a) => a.shiftId));
+    const ok = body.assignments.filter((a) => plan.scopedIds.has(a.shiftId) && !locked.has(a.shiftId) && plan.inPool.has(a.userId));
+    return { ...report(p), ...savePlan(p, plan.scopedIds, ok) };
+  });
+
+  /** What a candidate schedule means for people: time off kept, weekend spacing, balance, runs on one team. */
+  const optionMetrics = (
+    result: OptimizeResult,
+    plan: ReturnType<typeof planFor>,
+    scopedWeekends: boolean,
+  ) => {
+    const inScope = new Set(plan.scoped.map((s) => s.id));
+    // Time off: requests touching a shift in scope.
+    const relevant = plan.requests.filter((r) => r.status !== 'denied' && plan.scoped.some((s) => requestCovers(r, s)));
+    const outcome = new Map(result.requestOutcomes.map((o) => [o.requestId, o]));
+    const honored = relevant.filter((r) => outcome.get(r.id)?.honored).length;
+
+    // Weekend gaps, in weeks, for everyone with two or more weekends.
+    const byUser = new Map<string, string[]>();
+    for (const a of result.assignments) {
+      const s = plan.shiftById.get(a.shiftId);
+      if (s?.kind === 'weekend' && dayOfWeek(s.date) === 5) byUser.set(a.userId, [...(byUser.get(a.userId) ?? []), s.date]);
+    }
+    const gaps: number[] = [];
+    for (const dates of byUser.values()) {
+      dates.sort();
+      for (let i = 1; i < dates.length; i++) gaps.push(Math.round((Date.parse(dates[i]) - Date.parse(dates[i - 1])) / 6048e5));
+    }
+    const dev = result.stats.filter((st) => st.targets.weekend > 0).map((st) => st.counts.weekend - st.targets.weekend);
+
+    // Longest run of one surgeon on the same team's weekday call, working day to working day.
+    let longestRun = 0;
+    const seq = new Map<string, { date: string; userId: string }[]>();
+    for (const a of result.assignments) {
+      const s = plan.shiftById.get(a.shiftId);
+      if (!s || s.kind === 'weekend' || !inScope.has(s.id)) continue;
+      const k = `${s.serviceId}|${s.kind}`;
+      seq.set(k, [...(seq.get(k) ?? []), { date: s.date, userId: a.userId }]);
+    }
+    for (const list of seq.values()) {
+      list.sort((a, b) => a.date.localeCompare(b.date));
+      let run = 0;
+      list.forEach((x, i) => {
+        run = i > 0 && list[i - 1].userId === x.userId ? run + 1 : 1;
+        longestRun = Math.max(longestRun, run);
+      });
+    }
+    return {
+      requests: { honored, total: relevant.length },
+      weekends: scopedWeekends && gaps.length
+        ? {
+            minGapWeeks: Math.min(...gaps),
+            avgGapWeeks: Math.round((gaps.reduce((a, b) => a + b, 0) / gaps.length) * 10) / 10,
+            spread: dev.length ? Math.round((Math.max(...dev) - Math.min(...dev)) * 10) / 10 : 0,
+          }
+        : null,
+      longestRun,
+    };
+  };
 
   /** Look up a shift in this period that the current user may edit. */
   const editableShift = (req: FastifyRequest, periodId: string, shiftId: string) => {

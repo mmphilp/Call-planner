@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Weekends spread out.** The optimizer now spaces each surgeon's weekends as evenly as it can over the schedule, instead of only avoiding back-to-back weekends. That includes the gap from their last weekend in the previous schedule. Time-off requests still come first. (Demo half-year: the shortest gap for anyone went from 2 weeks to 9.)
+- **Compare 3 options.** Next to Optimize on the Schedule tab. It works out several schedules and shows the three best side by side: time-off requests kept, the closest two weekends anyone gets, the average gap, weekend balance, and the longest run on one team's weekday call. **Show weekends** lists each surgeon's weekends. Nothing changes until you click **Use this one**.
+- **Balanced over the calendar year.** When you optimize July–December, each surgeon's fair share is adjusted by how far over or under they ended January–June. Only shifts that were actually filled count. The Fairness tab shows it under the share, e.g. "−1 year".
+- **Small teams take turns.** On a team's weekday call, the same surgeon on two working days in a row (Friday → Monday counts) or two weeks in a row now costs extra, so a two-person team alternates. Back-to-back still happens around time off. Days fixed on the Weekday call page stay as they are.
+- New priorities on the Rules tab: **Spread weekends** and **Take turns**.
+
 ## 1.1.0
 
 - **Requests you add for a surgeon start as pending**, like requests from the app, so you can check coverage before approving.

@@ -469,6 +469,8 @@ function RulesTab({ period, reload }: { period: Period; reload: () => void }) {
             {num('Unapproved time off', 'Pending "unavailable" requests', rules.weights.pendingUnavailable, (v) => setRules({ ...rules, weights: { ...rules.weights, pendingUnavailable: v } }))}
             {num('Spacing', 'Avoid clustered shifts', rules.weights.spacing, (v) => setRules({ ...rules, weights: { ...rules.weights, spacing: v } }))}
             {num('Rest', 'Avoid back-to-back shifts', rules.weights.shortRest, (v) => setRules({ ...rules, weights: { ...rules.weights, shortRest: v } }))}
+            {num('Spread weekends', 'Space each surgeon’s weekends evenly apart', rules.weights.weekendSpread, (v) => setRules({ ...rules, weights: { ...rules.weights, weekendSpread: v } }))}
+            {num('Take turns', 'Same team’s weekday call not on back-to-back days or weeks', rules.weights.alternate, (v) => setRules({ ...rules, weights: { ...rules.weights, alternate: v } }))}
           </div>
           <h2 style={{ marginTop: 16 }}>How strictly to balance each shift type</h2>
           <div className="form-grid">
