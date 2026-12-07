@@ -61,6 +61,30 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const previewOpt = options?.list.find((o) => o.rank === previewRank) ?? null;
   const assignments = previewOpt ? previewOpt.preview : schedule.assignments;
   const shown: PeriodData = previewOpt ? { ...data, schedule: { ...schedule, assignments } } : data;
+  /** Shifts the previewed option decides (its scope, not locked): these can be changed by hand before using it. */
+  const inOptionScope = (s: ScheduledShift) =>
+    !!options &&
+    canEditShift(s) &&
+    (!options.body.serviceIds || options.body.serviceIds.includes(s.serviceId)) &&
+    (!options.body.kinds || options.body.kinds.includes(s.kind)) &&
+    !schedule.assignments.find((a) => a.shiftId === s.id)?.locked;
+  /** Change one shift in the previewed option (nothing is saved until "Use this one"). */
+  const editOption = (shiftId: string, userId: string | null) =>
+    setOptions((o) =>
+      o && {
+        ...o,
+        list: o.list.map((x) => {
+          if (x.rank !== previewRank) return x;
+          const swap = <T extends { shiftId: string }>(list: T[], add: T) => [...list.filter((a) => a.shiftId !== shiftId), ...(userId ? [add] : [])];
+          return {
+            ...x,
+            edited: (x.edited ?? 0) + 1,
+            assignments: swap(x.assignments, { shiftId, userId: userId ?? '' }),
+            preview: swap(x.preview, { shiftId, userId: userId ?? '' }),
+          };
+        }),
+      },
+    );
   // What "optimize" and "clear" act on: the overall admin can pick any part;
   // team admins only their own teams' weekdays.
   const weekdayServices = schedule.services.filter(
@@ -192,7 +216,8 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
     }
     const a = owner.get(shift.id);
     const issues = problems.get(shift.id);
-    const canEdit = canEditShift(shift) && !isViewer && !previewOpt;
+    // While previewing an option, its own shifts can be changed (in the option, not saved).
+    const canEdit = canEditShift(shift) && !isViewer && (!previewOpt || inOptionScope(shift));
     const eligible = pool.filter((u) => u.serviceIds.includes(shift.serviceId));
     const flag = (uid: string) => {
       const rs = requests.filter((r) => r.userId === uid && r.status !== 'denied' && touches(r, shift));
@@ -218,6 +243,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
           disabled={!canEdit}
           style={highlight && a?.userId === highlight ? { fontWeight: 700, outline: '2px solid var(--accent)' } : undefined}
           onChange={(e) => {
+            if (previewOpt) return editOption(shift.id, e.target.value || null);
             if (e.target.value !== LOCUM) return assign(shift.id, e.target.value || null);
             const who = prompt('Who is covering this shift? (e.g. locum’s name)', 'Locum');
             if (who?.trim()) setCover(shift.id, who.trim());
@@ -229,9 +255,9 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
             <option value={a.userId}>{nameOf.get(a.userId)} {a.source === 'backup' ? '(cross-cover)' : '(not eligible)'}</option>
           )}
           {eligible.map((u) => <option key={u.id} value={u.id}>{u.name}{flag(u.id)}</option>)}
-          <option value={LOCUM}>Locum / outside cover…</option>
+          {!previewOpt && <option value={LOCUM}>Locum / outside cover…</option>}
         </select>
-        {a && (
+        {a && !previewOpt && (
           <button
             className={`lock ${a.locked ? 'on' : ''}`}
             disabled={!canEdit}
@@ -339,7 +365,9 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
       {previewOpt && (
         <div className="alert warn preview-bar">
           <span>
-            <b>Previewing option {previewOpt.rank}</b> — not saved. The schedule below shows it; the real schedule hasn’t changed.
+            <b>Previewing option {previewOpt.rank}</b>
+            {previewOpt.edited ? ` with ${previewOpt.edited} change${previewOpt.edited === 1 ? '' : 's'} by hand` : ''} — not saved. You can change
+            its shifts below; <b>Use this one</b> saves it with your changes.
           </span>
           <button className="link" onClick={() => setPreviewRank(null)}>Show the saved schedule</button>
         </div>
@@ -489,24 +517,35 @@ function WeekendTable({
   return (
     <>
       {allServices.length > 1 && <ServiceFilter services={allServices} filter={filter} />}
-      <div className="row" style={{ marginBottom: 8 }}>
-        <span className="muted small">Weekends assigned:</span>
-        {pool.map((u) => {
-          const gap = closest(u.id);
-          const dates = [...new Set(fridaysOf.get(u.id) ?? [])].sort();
-          return (
-            <span
-              key={u.id}
-              className="badge"
-              style={highlight === u.id ? { outline: '2px solid var(--accent)' } : undefined}
-              title={dates.length ? `Weekends: ${dates.map((d) => longDate(d, { weekday: false })).join(', ')}` : undefined}
-            >
-              {u.name} · {counts.get(u.id)}
-              {gap !== null && <span className="muted" style={{ fontWeight: 400 }}> · closest {gap} wk</span>}
-            </span>
-          );
-        })}
-      </div>
+      <details className="card breakdown" open style={{ padding: 0 }}>
+        <summary>Weekends by surgeon</summary>
+        <table className="small">
+          <thead>
+            <tr>
+              <th>Surgeon</th>
+              <th className="num">Weekends</th>
+              <th>Dates</th>
+              <th className="num">Closest</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pool.map((u) => {
+              const gap = closest(u.id);
+              const dates = [...new Set(fridaysOf.get(u.id) ?? [])].sort();
+              return (
+                <tr key={u.id} style={highlight === u.id ? { outline: '2px solid var(--accent)' } : undefined}>
+                  <td>{u.name}</td>
+                  <td className="num">{counts.get(u.id)}</td>
+                  <td>{dates.map((d) => longDate(d, { weekday: false })).join(' · ') || <span className="muted">—</span>}</td>
+                  <td className={`num ${gap !== null && gap < 2 ? 'bad-text' : ''}`} title={gap !== null && gap < 2 ? 'Back-to-back weekends' : undefined}>
+                    {gap === null ? '—' : `${gap} wk`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </details>
       <div className="sched-wrap">
         <table className="sched">
           <thead>

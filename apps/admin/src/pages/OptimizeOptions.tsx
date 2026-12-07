@@ -14,6 +14,8 @@ export interface ScheduleOption {
   weekends: { minGapWeeks: number; avgGapWeeks: number; spread: number } | null;
   longestRun: number;
   longestWeekRun: number;
+  /** Shifts changed by hand while previewing (the numbers above are from before). */
+  edited?: number;
 }
 
 type Shift = PeriodData['schedule']['shifts'][number];
@@ -84,7 +86,15 @@ export function OptimizeOptions({
           <div key={o.rank} className="opt-card">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <b>Option {o.rank}</b>
-              {o.rank === 1 ? <span className="badge ok">Best overall</span> : <span className="small muted">{o.changedFromBest} shifts differ</span>}
+              {o.edited ? (
+                <span className="badge warn" title="Changed by hand while previewing; the numbers are from before your changes">
+                  {o.edited} change{o.edited === 1 ? '' : 's'} by hand
+                </span>
+              ) : o.rank === 1 ? (
+                <span className="badge ok">Best overall</span>
+              ) : (
+                <span className="small muted">{o.changedFromBest} shifts differ</span>
+              )}
             </div>
             <dl className="opt-metrics">
               <dt>Time-off requests kept</dt>
@@ -132,7 +142,8 @@ export function OptimizeOptions({
         ))}
       </div>
       <p className="muted small" style={{ marginBottom: 0 }}>
-        <b>Preview</b> shows an option in the calendar and tables below (including each surgeon’s weekend count and closest gap), without saving it.
+        <b>Preview</b> shows an option in the calendar and tables below, with each surgeon’s weekends and closest gap. You can change its
+        shifts there by hand before you use it. Nothing is saved until <b>Use this one</b>.
       </p>
     </div>
   );

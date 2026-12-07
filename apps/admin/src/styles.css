@@ -166,6 +166,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .opt-metrics dd.opt-best { color: var(--ok); }
 .opt-metrics dd.opt-best::before { content: '✓ '; }
 .bad-text { color: var(--bad); }
+.breakdown { margin-bottom: 10px; }
+.breakdown > summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
+.breakdown table td, .breakdown table th { padding: 4px 12px; }
 .active-toggle { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 5; }
 
