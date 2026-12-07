@@ -322,6 +322,7 @@ function toRequest(r: Row): RequestRow {
     startDate: r.start_date,
     endDate: r.end_date,
     shiftKinds: r.shift_kinds ? (r.shift_kinds.split(',') as ShiftKind[]) : [],
+    startTime: r.start_time || undefined,
     note: r.note,
     status: r.status,
     adminNote: r.admin_note,

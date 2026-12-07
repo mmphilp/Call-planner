@@ -143,3 +143,10 @@ export function timeOfDay(t: LocalDateTime): string {
 export function longSpan(start: LocalDateTime, end: LocalDateTime): string {
   return `${longDate(start)}, ${timeOfDay(start)} – ${longDate(end)}, ${timeOfDay(end)}`;
 }
+
+/** A request's dates, with its start time when it doesn't start at midnight: "Friday, January 8 (from 5pm) – Sunday, January 10". */
+export function requestDates(r: { startDate: DateStr; endDate: DateStr; startTime?: string }, opts: { weekday?: boolean; year?: boolean } = {}): string {
+  if (!r.startTime) return longDateRange(r.startDate, r.endDate, opts);
+  const from = `${longDate(r.startDate, opts)} (from ${timeOfDay(`${r.startDate}T${r.startTime}`)})`;
+  return r.startDate === r.endDate ? from : `${from} – ${longDate(r.endDate, opts)}`;
+}

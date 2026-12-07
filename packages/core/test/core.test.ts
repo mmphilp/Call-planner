@@ -9,6 +9,8 @@ import {
   halfYearRange,
   optimizeSchedule,
   planWeeks,
+  requestCovers,
+  requestDates,
   weekStart,
   type CallRequest,
   type Service,
@@ -495,5 +497,22 @@ describe('sorting names', () => {
       'Matthew Philp',
       'Goda Savulionyte',
     ]);
+  });
+});
+
+describe('requests that start partway through a day', () => {
+  const day = { id: 'd', serviceId: 'gen', kind: 'day' as const, date: '2027-01-08', start: '2027-01-08T07:00', end: '2027-01-08T17:00' };
+  const night = { ...day, id: 'n', kind: 'night' as const, start: '2027-01-08T17:00', end: '2027-01-09T07:00' };
+  const weekend = { ...day, id: 'w', kind: 'weekend' as const, start: '2027-01-08T17:00', end: '2027-01-11T07:00' };
+  const thursdayNight = { ...night, id: 't', date: '2027-01-07', start: '2027-01-07T17:00', end: '2027-01-08T07:00' };
+  const base: CallRequest = { id: 'r', userId: 'u', type: 'unavailable', startDate: '2027-01-08', endDate: '2027-01-10', status: 'approved' };
+
+  it('covers the whole first day without a start time', () => {
+    expect([day, night, weekend, thursdayNight].map((s) => requestCovers(base, s))).toEqual([true, true, true, true]);
+  });
+  it('leaves the Friday day shift (and Thursday night) free from 5 PM', () => {
+    const r = { ...base, startTime: '17:00' };
+    expect([day, night, weekend, thursdayNight].map((s) => requestCovers(r, s))).toEqual([false, true, true, false]);
+    expect(requestDates(r)).toBe('Friday, January 8 (from 5pm) – Sunday, January 10');
   });
 });

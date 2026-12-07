@@ -36,7 +36,7 @@ export default function RequestsScreen() {
   const open = data?.periods.filter(acceptingRequests) ?? [];
 
   const withdraw = async (r: CallRequest) => {
-    if (!(await confirmAsync('Withdraw request?', `${TYPE_LABEL[r.type]}: ${dateRange(r.startDate, r.endDate)}`, 'Withdraw', true))) return;
+    if (!(await confirmAsync('Withdraw request?', `${TYPE_LABEL[r.type]}: ${dateRange(r.startDate, r.endDate, r.startTime)}`, 'Withdraw', true))) return;
     try {
       await api('DELETE', `/api/requests/${r.id}`);
       reload();
@@ -75,7 +75,7 @@ export default function RequestsScreen() {
                   <T bold>{TYPE_LABEL[r.type]}</T>
                   <Badge label={r.status[0].toUpperCase() + r.status.slice(1)} tone={STATUS_TONE[r.status]} />
                 </View>
-                <T>{dateRange(r.startDate, r.endDate)}</T>
+                <T>{dateRange(r.startDate, r.endDate, r.startTime)}</T>
                 {r.shiftKinds.length > 0 && <T muted size={13}>Only {r.shiftKinds.map((k) => KINDS[k]).join(' and ')}</T>}
                 {r.note ? <T muted size={13}>“{r.note}”</T> : null}
                 {r.adminNote ? <T size={13}>Scheduler: {r.adminNote}</T> : null}

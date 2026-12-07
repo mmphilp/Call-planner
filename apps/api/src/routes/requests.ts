@@ -6,18 +6,31 @@ import type { Db } from '../db';
 import { canView, dateStr, httpError, me, parse, requireAdmin } from '../http';
 import { getPeriod, getRequest, listRequests } from '../repo';
 
+const fields = {
+  type: z.enum(['unavailable', 'prefer_off', 'prefer_on']),
+  startDate: dateStr,
+  endDate: dateStr,
+  shiftKinds: z.array(z.enum(['day', 'night', 'weekend'])).default([]),
+  /** Starts at this time on the first day ("17:00" = from 5 PM); empty = the whole day. */
+  startTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM')
+    .or(z.literal(''))
+    .default(''),
+  note: z.string().max(500).default(''),
+};
+const datesInOrder = (r: { startDate: string; endDate: string }) => r.startDate <= r.endDate;
+const orderError = { message: 'End date must be on or after start date', path: ['endDate'] };
+
 const requestBody = z
   .object({
     periodId: z.string(),
-    type: z.enum(['unavailable', 'prefer_off', 'prefer_on']),
-    startDate: dateStr,
-    endDate: dateStr,
-    shiftKinds: z.array(z.enum(['day', 'night', 'weekend'])).default([]),
-    note: z.string().max(500).default(''),
+    ...fields,
     /** Admins may file a request on someone's behalf. */
     userId: z.string().optional(),
   })
-  .refine((r) => r.startDate <= r.endDate, { message: 'End date must be on or after start date', path: ['endDate'] });
+  .refine(datesInOrder, orderError);
+const editBody = z.object(fields).refine(datesInOrder, orderError);
 
 export function requestRoutes(app: FastifyInstance, db: Db) {
   const today = () => new Date().toISOString().slice(0, 10);
@@ -29,6 +42,13 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
     if (p.status !== 'open') throw httpError(409, 'Requests are closed for this period');
     if (p.requestDeadline && today() > p.requestDeadline) throw httpError(409, 'The request deadline has passed');
     return p;
+  };
+
+  // Allow a request to run into the first weekend of the next period.
+  const checkDates = (p: { startDate: string; endDate: string; label: string }, body: { startDate: string; endDate: string }) => {
+    if (body.endDate < p.startDate || body.startDate > addDays(p.endDate, 3)) {
+      throw httpError(400, `Dates must fall within ${p.label}`);
+    }
   };
 
   app.get('/api/requests', async (req) => {
@@ -46,10 +66,7 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
     if (user.role === 'viewer') throw httpError(403, 'View-only accounts can’t send requests');
     const body = parse(requestBody, req.body);
     const p = assertOpenFor(body.periodId, isAdmin);
-    // Allow a request to run into the first weekend of the next period.
-    if (body.endDate < p.startDate || body.startDate > addDays(p.endDate, 3)) {
-      throw httpError(400, `Dates must fall within ${p.label}`);
-    }
+    checkDates(p, body);
     const userId = isAdmin && body.userId ? body.userId : user.id;
     const id = randomUUID();
     const now = new Date().toISOString();
@@ -57,8 +74,8 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
     // surgeon: they're approved or denied with the rest, after reviewing coverage.
     const status = 'pending';
     db.prepare(
-      `INSERT INTO requests (id, period_id, user_id, type, start_date, end_date, shift_kinds, note, status, created_at, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO requests (id, period_id, user_id, type, start_date, end_date, shift_kinds, start_time, note, status, created_at, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       p.id,
@@ -67,6 +84,7 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
       body.startDate,
       body.endDate,
       body.shiftKinds.join(','),
+      body.startTime,
       body.note,
       status,
       now,
@@ -90,6 +108,26 @@ export function requestRoutes(app: FastifyInstance, db: Db) {
       body.status === 'pending' ? null : new Date().toISOString(),
       r.id,
     );
+    return getRequest(db, r.id);
+  });
+
+  /**
+   * Change a request's type, dates, start time, shift kinds or note. The admin
+   * can edit any request and its status stays as it was; a surgeon can edit
+   * their own while it's pending and requests are open.
+   */
+  app.put<{ Params: { id: string } }>('/api/requests/:id', async (req) => {
+    const user = me(req);
+    const r = getRequest(db, req.params.id);
+    if (!r || (user.role !== 'admin' && r.userId !== user.id)) throw httpError(404, 'Request not found');
+    const isAdmin = user.role === 'admin';
+    if (!isAdmin && r.status !== 'pending') throw httpError(409, 'Only pending requests can be changed');
+    const p = assertOpenFor(r.periodId, isAdmin);
+    const body = parse(editBody, req.body);
+    checkDates(p, body);
+    db.prepare(
+      'UPDATE requests SET type = ?, start_date = ?, end_date = ?, shift_kinds = ?, start_time = ?, note = ? WHERE id = ?',
+    ).run(body.type, body.startDate, body.endDate, body.shiftKinds.join(','), body.startTime, body.note, r.id);
     return getRequest(db, r.id);
   });
 

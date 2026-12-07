@@ -148,6 +148,8 @@ export interface CallRequest {
   startDate: string;
   endDate: string;
   shiftKinds: ShiftKind[];
+  /** "HH:MM": starts at this time on the first day ("17:00" = from 5 PM). */
+  startTime?: string;
   note: string;
   status: RequestStatus;
   adminNote: string;

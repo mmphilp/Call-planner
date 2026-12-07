@@ -60,8 +60,9 @@ export function shiftSpan(s: { start: string; end: string }) {
   return `${DAYS[parts(sd).dow]} ${timeLabel(s.start)} – ${DAYS[parts(ed).dow]} ${timeLabel(s.end)}`;
 }
 
-export function dateRange(a: string, b: string) {
-  return a === b ? longDate(a) : `${longDate(a)} – ${longDate(b)}`;
+export function dateRange(a: string, b: string, startTime?: string) {
+  const first = startTime ? `${longDate(a)} from ${timeLabel(`${a}T${startTime}`)}` : longDate(a);
+  return a === b ? first : `${first} – ${longDate(b)}`;
 }
 
 export function dayOfWeek(date: string) {

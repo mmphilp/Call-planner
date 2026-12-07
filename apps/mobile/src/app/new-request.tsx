@@ -30,6 +30,8 @@ export default function NewRequestScreen() {
   const [mode, setMode] = useState<'range' | 'days'>('range');
   const [days, setDays] = useState<Set<string>>(new Set());
   const [kinds, setKinds] = useState<ShiftKind[]>([]);
+  // '' = the whole first day; '17:00' = from 5 PM, so a day shift that day can still be scheduled.
+  const [startTime, setStartTime] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export default function NewRequestScreen() {
           startDate: from,
           endDate: to,
           shiftKinds: kinds,
+          startTime: mode === 'range' ? startTime : '',
           note: note.trim(),
         });
         sent.push(from);
@@ -121,12 +124,25 @@ export default function NewRequestScreen() {
       <T muted size={13}>
         {mode === 'range'
           ? start
-            ? dateRange(start, end ?? start)
+            ? dateRange(start, end ?? start, startTime)
             : 'Tap a start date, then an end date (or just one day).'
           : runs.length
             ? `${runs.map(([a, b]) => dateRange(a, b)).join('; ')}${runs.length > 1 ? ` — sent as ${runs.length} requests` : ''}`
             : 'Tap each day you want. Use the arrows to pick days in other months.'}
       </T>
+
+      {mode === 'range' && start && (
+        <>
+          <SectionHeader>First day</SectionHeader>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Chip label="Whole day" selected={!startTime} onPress={() => setStartTime('')} />
+            <Chip label="From 5 PM" selected={startTime === '17:00'} onPress={() => setStartTime('17:00')} />
+          </View>
+          <T muted size={13}>
+            {startTime ? 'You can still work a day shift on the first day; nights and weekend call from 5 PM are off.' : 'Off for all call on the first day.'}
+          </T>
+        </>
+      )}
 
       {holidaysPicked.length > 0 && <T size={13}>★ Includes {holidaysPicked.join(', ')}</T>}
 

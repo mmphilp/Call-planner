@@ -1,4 +1,4 @@
-import { addDays, byLastName, DAY_NAMES, dayOfWeek, eachDay, longDate, longDateRange, MONTH_NAMES, type ShiftKind } from '@call-planner/core';
+import { addDays, byLastName, DAY_NAMES, dayOfWeek, eachDay, longDate, MONTH_NAMES, requestDates, type ShiftKind } from '@call-planner/core';
 import { useState } from 'react';
 import type { RequestRow } from '../api';
 import type { PeriodData } from './Period';
@@ -18,10 +18,12 @@ export function RequestsCalendar({
   data,
   canDecide,
   decide,
+  onEdit,
 }: {
   data: PeriodData;
   canDecide: boolean;
   decide: (r: RequestRow, status: RequestRow['status']) => void;
+  onEdit?: (r: RequestRow) => void;
 }) {
   const p = data.schedule.period;
   const months = [...new Set(eachDay(p.startDate, p.endDate).map((d) => d.slice(0, 7)))];
@@ -130,7 +132,7 @@ export function RequestsCalendar({
                   key={r.id}
                   type="button"
                   className={`req-chip ${r.type} ${r.status} ${selected === r.id ? 'sel' : ''}`}
-                  title={`${r.userName}: ${TYPE_LABEL[r.type]} (${r.status}), ${longDateRange(r.startDate, r.endDate)}${r.note ? ` — ${r.note}` : ''}`}
+                  title={`${r.userName}: ${TYPE_LABEL[r.type]} (${r.status}), ${requestDates(r)}${r.note ? ` — ${r.note}` : ''}`}
                   onClick={() => setSelected(selected === r.id ? null : r.id)}
                 >
                   {r.userName.replace(/^Dr\.?\s+/, '')}
@@ -146,7 +148,7 @@ export function RequestsCalendar({
         <div className="card" style={{ marginTop: 12 }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div>
-              <b>{sel.userName}</b> · {TYPE_LABEL[sel.type]} · {longDateRange(sel.startDate, sel.endDate)}
+              <b>{sel.userName}</b> · {TYPE_LABEL[sel.type]} · {requestDates(sel)}
               {sel.shiftKinds?.length ? ` · only ${sel.shiftKinds.map((k) => KIND_LABEL[k]).join(' and ')}` : ''}{' '}
               <span className={`badge ${sel.status}`}>{sel.status}</span>
               {sel.note && <div className="small muted">“{sel.note}”</div>}
@@ -167,6 +169,7 @@ export function RequestsCalendar({
                 {sel.status !== 'approved' && <button className="primary" onClick={() => decide(sel, 'approved')}>Approve</button>}
                 {sel.status !== 'denied' && <button onClick={() => decide(sel, 'denied')}>Deny</button>}
                 {sel.status !== 'pending' && <button className="link" onClick={() => decide(sel, 'pending')}>Back to pending</button>}
+                {onEdit && <button className="link" onClick={() => onEdit(sel)}>Edit</button>}
               </div>
             )}
           </div>

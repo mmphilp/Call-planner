@@ -1,4 +1,4 @@
-import { byLastName, dayOfWeek, eachDay, longDate, longSpan, MONTH_NAMES, weekStart, type Shift } from '@call-planner/core';
+import { byLastName, dayOfWeek, requestCovers, eachDay, longDate, longSpan, MONTH_NAMES, weekStart, type Shift } from '@call-planner/core';
 import { useMemo, useState } from 'react';
 import { post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
@@ -22,10 +22,7 @@ interface OptimizeSummary {
 }
 
 /** Does a request's date range touch this shift? (Ignores times; good enough for flags.) */
-function touches(r: RequestRow, s: Shift) {
-  if (r.shiftKinds?.length && !r.shiftKinds.includes(s.kind)) return false;
-  return r.startDate <= s.end.slice(0, 10) && r.endDate >= s.date;
-}
+const touches = (r: RequestRow, s: Shift) => requestCovers(r, s);
 
 interface Scope {
   key: string;

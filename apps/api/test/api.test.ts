@@ -801,6 +801,21 @@ describe('full scheduling workflow', () => {
     const bad = await call(surgeonTokens[1], 'POST', '/api/requests', { ...req, startDate: '2028-03-01', endDate: '2028-03-02' });
     expect(bad.status).toBe(400);
 
+    // A surgeon can change their own pending request (here: off from 5 PM on the first day).
+    const changed = await call(surgeonTokens[1], 'POST', '/api/requests', { ...req, startDate: '2027-10-01', endDate: '2027-10-03' });
+    const edit = { type: 'unavailable', startDate: '2027-10-01', endDate: '2027-10-03', startTime: '17:00', note: 'Away' };
+    expect((await call(surgeonTokens[0], 'PUT', `/api/requests/${changed.body.id}`, edit)).status).toBe(404);
+    expect((await call(surgeonTokens[1], 'PUT', `/api/requests/${changed.body.id}`, { ...edit, startTime: '5pm' })).status).toBe(400);
+    const edited = await call(surgeonTokens[1], 'PUT', `/api/requests/${changed.body.id}`, edit);
+    expect(edited.body).toMatchObject({ startTime: '17:00', note: 'Away', status: 'pending' });
+    // The admin can change it after deciding, and the decision stays.
+    await call(adminToken, 'PATCH', `/api/requests/${changed.body.id}`, { status: 'approved' });
+    expect((await call(surgeonTokens[1], 'PUT', `/api/requests/${changed.body.id}`, edit)).status).toBe(409);
+    const byAdmin = await call(adminToken, 'PUT', `/api/requests/${changed.body.id}`, { ...edit, startTime: '' });
+    expect(byAdmin.body.status).toBe('approved');
+    expect(byAdmin.body.startTime).toBeUndefined();
+    await call(adminToken, 'DELETE', `/api/requests/${changed.body.id}`);
+
     // Surgeons only see their own requests; admins see all.
     expect((await call(surgeonTokens[1], 'GET', `/api/requests?periodId=${periodId}`)).body).toHaveLength(1);
     expect((await call(adminToken, 'GET', `/api/requests?periodId=${periodId}&all=1`)).body).toHaveLength(2);

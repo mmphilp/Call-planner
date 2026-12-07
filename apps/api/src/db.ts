@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS requests (
   start_date TEXT NOT NULL,
   end_date TEXT NOT NULL,
   shift_kinds TEXT NOT NULL DEFAULT '',
+  start_time TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
   admin_note TEXT NOT NULL DEFAULT '',
@@ -286,6 +287,8 @@ function migrate(db: Db) {
   if (!userCols.includes('must_change_password')) {
     db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   }
+  const requestCols = (db.prepare('PRAGMA table_info(requests)').all() as { name: string }[]).map((c) => c.name);
+  if (!requestCols.includes('start_time')) db.exec(`ALTER TABLE requests ADD COLUMN start_time TEXT NOT NULL DEFAULT ''`);
   if (!userCols.includes('occasional')) db.exec('ALTER TABLE users ADD COLUMN occasional INTEGER NOT NULL DEFAULT 0');
   const shiftCols = (db.prepare('PRAGMA table_info(shifts)').all() as { name: string }[]).map((c) => c.name);
   if (!shiftCols.includes('covered_by')) db.exec('ALTER TABLE shifts ADD COLUMN covered_by TEXT');

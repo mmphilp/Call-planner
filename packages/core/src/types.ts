@@ -74,6 +74,8 @@ export interface CallRequest {
   endDate: DateStr;
   /** Restrict the request to certain shift kinds; empty/undefined = all. */
   shiftKinds?: ShiftKind[];
+  /** "HH:MM": the request starts at this time on the start date (e.g. "17:00" = off from 5 PM); empty = the whole day. */
+  startTime?: string;
   status: RequestStatus;
   note?: string;
 }
