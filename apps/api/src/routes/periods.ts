@@ -265,8 +265,17 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     return getPeriod(db, p.id)!;
   });
 
-  app.delete<{ Params: { id: string } }>('/api/periods/:id', async (req) => {
-    const p = editablePeriod(req, req.params.id);
+  /**
+   * Delete a whole schedule with everything in it (shifts, assignments,
+   * requests, flags, approvals, change log). A published one (wholly or by
+   * service) needs `?force=1`: it disappears from surgeons' apps and calendars.
+   */
+  app.delete<{ Params: { id: string }; Querystring: { force?: string } }>('/api/periods/:id', async (req) => {
+    requireAdmin(req);
+    const p = visiblePeriod(req, req.params.id);
+    if ((p.status === 'published' || p.publishedServiceIds.length) && req.query.force !== '1') {
+      throw httpError(409, 'This schedule is published; deleting it removes it from surgeons’ apps and calendars');
+    }
     db.prepare('DELETE FROM periods WHERE id = ?').run(p.id);
     return { ok: true };
   });

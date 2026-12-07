@@ -1013,3 +1013,21 @@ describe('deleting a service', () => {
     expect((await call(adminToken, 'DELETE', `/api/services/${v.id}?force=1`)).status).toBe(200);
   }, 30_000);
 });
+
+describe('deleting a schedule', () => {
+  it('deletes any schedule; a published one needs force; only the admin', async () => {
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'open' });
+    await call(surgeonTokens[0], 'POST', '/api/requests', { periodId: p.id, type: 'unavailable', startDate: '2027-08-02', endDate: '2027-08-03' });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'closed' });
+    await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 1, kinds: ['weekend'] });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'published' });
+
+    expect((await call(surgeonTokens[0], 'DELETE', `/api/periods/${p.id}?force=1`)).status).toBe(403);
+    expect((await call(adminToken, 'DELETE', `/api/periods/${p.id}`)).status).toBe(409);
+    expect((await call(adminToken, 'DELETE', `/api/periods/${p.id}?force=1`)).status).toBe(200);
+    expect((await call(adminToken, 'GET', '/api/periods')).body).toEqual([]);
+    expect((await call(surgeonTokens[0], 'GET', '/api/me/shifts')).body).toEqual([]);
+    expect((await call(adminToken, 'GET', `/api/requests?periodId=${p.id}&all=1`)).body).toEqual([]);
+  }, 30_000);
+});

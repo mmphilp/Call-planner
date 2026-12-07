@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Delete a whole schedule** at any stage, from the bottom of its Overview tab. Everything in it goes: shifts, assignments, requests, flags, approvals and the change log. Beyond an empty draft, you type the schedule's name to confirm. A published schedule also disappears from surgeons' apps and calendars.
 - **Weekends by surgeon** above the weekend table: each surgeon's weekend count, dates and closest gap (back-to-back in red), sorted by last name. It shows the saved schedule, or the option you're previewing.
 - **Change a previewed option by hand** before using it. Edits go into that option (marked "N changes by hand"), and **Use this one** saves it with your changes.
 - **Surgeons are listed by last name** everywhere (console and app): "Dr. Avery Chen" sorts under C. Titles like Dr. and letters like MD are ignored. **Services are listed alphabetically**, weekend services included.

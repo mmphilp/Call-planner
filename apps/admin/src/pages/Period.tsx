@@ -1,6 +1,6 @@
 import { longDate, longDateRange, mergeRules, standardHolidays, type Rules } from '@call-planner/core';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, patch, post, type Flag, type Period, type Report, type RequestRow, type Schedule, type User, type Trade } from '../api';
 import { useMe } from '../me';
 import { useLoad } from '../useLoad';
@@ -184,6 +184,27 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
     }
   };
   const setStatus = (status: Period['status']) => run(() => patch(`/api/periods/${p.id}`, { status }));
+  const navigate = useNavigate();
+  /** Delete the whole schedule. A draft needs one OK; anything further along needs its name typed. */
+  const removePeriod = async () => {
+    const live = p.status === 'published' || p.publishedServiceIds.length > 0;
+    if (p.status === 'draft' && !assigned) {
+      if (!confirm(`Delete ${p.label}? This can’t be undone.`)) return;
+    } else {
+      const typed = prompt(
+        `Delete ${p.label} and everything in it (${assigned} assignments, ${data.requests.length} requests)?${live ? ' It’s published, so it also disappears from surgeons’ apps and calendars.' : ''} This can’t be undone.\n\nType the schedule’s name to confirm: ${p.label}`,
+      );
+      if (typed === null) return;
+      if (typed.trim() !== p.label) return setError('The name didn’t match, so nothing was deleted.');
+    }
+    setError(null);
+    try {
+      await del(`/api/periods/${p.id}${live ? '?force=1' : ''}`);
+      navigate('/');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const setHolidays = (holidays: Period['holidays']) => run(() => patch(`/api/periods/${p.id}`, { holidays }))();
 
   return (
@@ -235,11 +256,7 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
               <span className="muted small">Single shifts can be changed on the Schedule tab while published; changes are logged.</span>
             </>
           )}
-          {p.status === 'draft' && (
-            <button className="danger" onClick={() => confirm('Delete this schedule period?') && run(() => del(`/api/periods/${p.id}`))().then(() => history.back())}>
-              Delete
-            </button>
-          )}
+
         </div>
       </div>
 
@@ -303,6 +320,15 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
             Rebuild shifts from services
           </button>
         </div>
+      </div>
+
+      <div className="card">
+        <h2>Delete this schedule</h2>
+        <p className="muted small">
+          Removes {p.label} completely: its shifts and assignments, requests, flags, approvals and change log. This can’t be undone
+          {p.status === 'published' || p.publishedServiceIds.length ? ', and it disappears from surgeons’ apps and calendars' : ''}.
+        </p>
+        <button className="danger" onClick={removePeriod}>Delete {p.label}</button>
       </div>
     </>
   );
