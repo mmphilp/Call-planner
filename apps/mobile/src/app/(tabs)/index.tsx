@@ -4,7 +4,7 @@ import { Pressable, View } from 'react-native';
 import { ApprovalCard } from '@/components/ApprovalCard';
 import { MyCalendar, shiftsOnDay } from '@/components/MyCalendar';
 import { Badge, Card, Chip, Empty, ErrorText, Screen, SectionHeader, T, useApi } from '@/components/ui';
-import { api, inReview, type MyApproval, type MyShift, type Period } from '@/lib/api';
+import { api, inReview, type MyApproval, type MyShift, type Period, type ShiftKind } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { holidayMap, kindLabel, monthLabel, nowLocal, shiftSpan, longDate, todayStr } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
@@ -13,6 +13,42 @@ import { useTheme } from '@/lib/theme';
 function shiftMonth(month: string, delta: number) {
   const [y, m] = month.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 7);
+}
+
+const KIND_FILTERS: { value: ShiftKind; label: string }[] = [
+  { value: 'day', label: 'Days' },
+  { value: 'night', label: 'Nights' },
+  { value: 'weekend', label: 'Weekends' },
+];
+
+/** A tick box with its label; the whole thing is tappable. */
+function Check({ label, checked, onPress }: { label: string; checked: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked }}
+      hitSlop={8}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+    >
+      <View
+        style={{
+          width: 20,
+          height: 20,
+          borderRadius: 4,
+          borderWidth: 2,
+          borderColor: checked ? t.accent : t.border,
+          backgroundColor: checked ? t.accent : t.card,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {checked && <T size={13} bold style={{ color: t.accentText, lineHeight: 15 }}>✓</T>}
+      </View>
+      <T>{label}</T>
+    </Pressable>
+  );
 }
 
 export default function MyCallScreen() {
@@ -31,11 +67,21 @@ export default function MyCallScreen() {
   const [mode, setMode] = useState<'list' | 'past' | 'calendar'>('list');
   const [month, setMonth] = useState(thisMonth);
   const [day, setDay] = useState<string | null>(todayStr());
+  // Which kinds of call to show (all of them unless unticked).
+  const [kinds, setKinds] = useState<Set<ShiftKind>>(new Set(['day', 'night', 'weekend']));
+  const toggleKind = (k: ShiftKind) => {
+    const next = new Set(kinds);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    setKinds(next);
+  };
   const holidays = useMemo(() => holidayMap(data?.periods.flatMap((p) => p.calendarHolidays ?? [])), [data]);
   // View-only accounts have no call of their own.
   if (user?.role === 'viewer') return <Redirect href="/schedule" />;
 
-  const all = data?.shifts ?? [];
+  const everything = data?.shifts ?? [];
+  const all = everything.filter((s) => kinds.has(s.kind));
+  const filtered = kinds.size < 3;
   const shifts = all.filter((s) => s.end >= todayStr());
   // Past shifts, most recent first, by month.
   const past = all.filter((s) => s.end < todayStr()).reverse();
@@ -74,15 +120,29 @@ export default function MyCallScreen() {
           Schedule tab.
         </T>
       )}
-      {data && mode === 'list' && !shifts.length && (
+      {data && mode === 'list' && !shifts.length && !filtered && (
         <Empty title="No upcoming call" body="Your shifts appear here once the scheduler publishes the schedule." />
       )}
-      {all.length > 0 && (
+      {everything.length > 0 && (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Chip label="Upcoming" selected={mode === 'list'} onPress={() => setMode('list')} />
           <Chip label="Past" selected={mode === 'past'} onPress={() => setMode('past')} />
           <Chip label="Calendar" selected={mode === 'calendar'} onPress={() => setMode('calendar')} />
         </View>
+      )}
+      {everything.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 16 }}>
+          <T muted size={13}>Show</T>
+          {KIND_FILTERS.map((k) => (
+            <Check key={k.value} label={k.label} checked={kinds.has(k.value)} onPress={() => toggleKind(k.value)} />
+          ))}
+        </View>
+      )}
+      {data && filtered && ((mode === 'list' && !shifts.length) || (mode === 'past' && !past.length)) && (
+        <Empty
+          title={kinds.size ? `No ${mode === 'list' ? 'upcoming' : 'past'} ${KIND_FILTERS.filter((k) => kinds.has(k.value)).map((k) => k.label.toLowerCase()).join(' or ')}` : 'Nothing ticked'}
+          body="Tick Days, Nights or Weekends above to see more of your call."
+        />
       )}
       {mode === 'calendar' && all.length > 0 && (
         <>
@@ -148,7 +208,7 @@ export default function MyCallScreen() {
           ))}
         </View>
       ))}
-      {mode === 'past' && !past.length && <Empty title="No past call yet" body="Shifts you’ve covered will show here." />}
+      {mode === 'past' && !past.length && !filtered && <Empty title="No past call yet" body="Shifts you’ve covered will show here." />}
       {mode === 'past' && past.length > 0 && (
         <T muted>
           {past.length} past shift{past.length === 1 ? '' : 's'}, including {past.filter((s) => s.kind === 'weekend').length} weekend
