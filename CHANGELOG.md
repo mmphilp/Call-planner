@@ -7,6 +7,10 @@
 - **Balanced over the calendar year.** When you optimize July–December, each surgeon's fair share is adjusted by how far over or under they ended January–June. Only shifts that were actually filled count. The Fairness tab shows it under the share, e.g. "−1 year".
 - **Small teams take turns.** On a team's weekday call, the same surgeon on two working days in a row (Friday → Monday counts) or two weeks in a row now costs extra, so a two-person team alternates. Back-to-back still happens around time off. Days fixed on the Weekday call page stay as they are.
 - New priorities on the Rules tab: **Spread weekends** and **Take turns**.
+- **Preview an option** before using it: the Schedule tab's calendar, weekday grid and weekend table show that option (read-only). The surgeon list above the weekend table shows each surgeon's weekend count and closest gap, alphabetically.
+- Option numbers fixed. "Left open" no longer counts shifts that cross-cover fills. "In a row" leaves out one-person teams, and week-long teams are counted in weeks.
+- **Send for review and publish from the Review & sign-off tab.** Send for review, then once every surgeon has approved, Publish. Until then there's **Publish anyway**, and each service can still be published on its own. The scheduler "Approve" link is gone. The Overview tab now links to the Review tab instead.
+- **Occasional cover.** Tick *Occasional cover only* for a surgeon on the Surgeons page. You can put them on shifts by hand, but the optimizer never schedules them, gives them no fair share, and Optimize and Clear leave their shifts alone. They only need to approve a schedule they're on, and they don't count in the requests calendar's availability.
 
 ## 1.1.0
 

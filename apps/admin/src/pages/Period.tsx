@@ -7,7 +7,7 @@ import { useLoad } from '../useLoad';
 import { ChangesTab } from './ChangesTab';
 import { FairnessTab } from './FairnessTab';
 import { STATUS_LABEL } from './Periods';
-import { publishQuestion, servicesPublished } from './publish';
+import { servicesPublished } from './publish';
 import { RequestsTab } from './RequestsTab';
 import { ReviewTab } from './ReviewTab';
 import { ScheduleTab } from './ScheduleTab';
@@ -157,8 +157,8 @@ const STEPS: { status: Period['status']; title: string; hint: string }[] = [
   { status: 'draft', title: '1. Set up', hint: 'Add holidays and check services' },
   { status: 'open', title: '2. Take requests', hint: 'Surgeons submit requests in the app' },
   { status: 'closed', title: '3. Build schedule', hint: 'Review requests, optimize, adjust' },
-  { status: 'review', title: '4. Review', hint: 'Surgeons check it and flag problems' },
-  { status: 'published', title: '5. Published', hint: 'Final: surgeons see their call' },
+  { status: 'review', title: '4. Review', hint: 'Surgeons check and approve it' },
+  { status: 'published', title: '5. Published', hint: 'Once everyone approves: final' },
 ];
 
 function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void; goTo: (t: Tab) => void }) {
@@ -170,8 +170,6 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
   const pending = data.requests.filter((r) => r.status === 'pending').length;
   const ruleBreaks = data.report.violations.filter((v) => v.type !== 'unassigned').length;
   const openFlags = data.flags.filter((f) => f.status === 'open').length;
-  // Publishes every service, including any already published on their own.
-  const publish = () => confirm(publishQuestion(data)) && setStatus('published')();
   const svc = servicesPublished(data);
   // Some services already published on their own: step 5 is partly done.
   const partial = p.status !== 'published' && svc.published.length > 0;
@@ -212,25 +210,16 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
           {p.status === 'open' && <button className="primary" onClick={setStatus('closed')}>Close requests &amp; start scheduling</button>}
           {p.status === 'closed' && (
             <>
-              <button
-                className="primary"
-                disabled={assigned === 0}
-                onClick={() => confirm('Send this proposed schedule to surgeons for review? They’ll see it in the app and can flag assignments. It won’t go into their calendars until you publish.') && setStatus('review')()}
-              >
-                Send for review
+              <button className="primary" disabled={assigned === 0} onClick={() => goTo('review')}>
+                Next: send for review →
               </button>
-              <button disabled={assigned === 0} onClick={publish}>Skip review and publish</button>
               <button onClick={setStatus('open')}>Reopen requests</button>
             </>
           )}
           {p.status === 'review' && (
-            <>
-              <button className="primary" onClick={publish}>Publish final schedule</button>
-              <button onClick={() => goTo('review')}>See flags{openFlags ? ` (${openFlags} open)` : ''}</button>
-              <button onClick={() => confirm('Take the proposed schedule back? Surgeons will no longer see it.') && setStatus('closed')()}>
-                Withdraw from review
-              </button>
-            </>
+            <button className="primary" onClick={() => goTo('review')}>
+              Review &amp; sign-off{openFlags ? ` (${openFlags} open flag${openFlags === 1 ? '' : 's'})` : ''} →
+            </button>
           )}
           {p.status === 'published' && (
             <>

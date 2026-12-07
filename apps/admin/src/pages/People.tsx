@@ -17,6 +17,7 @@ const blank: Draft = {
   password: '',
   // New accounts always choose their own password at first sign-in.
   mustChangePassword: true,
+  occasional: false,
 };
 
 export function PeoplePage({ currentUserId }: { currentUserId: string }) {
@@ -114,7 +115,7 @@ export function PeoplePage({ currentUserId }: { currentUserId: string }) {
                 <td>{u.name}</td>
                 <td>{u.email}</td>
                 <td className="small">{u.takesCall ? u.serviceIds.map((s) => serviceName.get(s) ?? s).join(', ') || <span className="badge warn">None</span> : <span className="muted">No call</span>}</td>
-                <td className="num">{u.takesCall ? `${Math.round(u.fte * 100)}%` : '—'}</td>
+                <td className="num">{!u.takesCall ? '—' : u.occasional ? <span className="small muted">Occasional</span> : `${Math.round(u.fte * 100)}%`}</td>
                 <td>
                   {u.role === 'admin' ? 'Admin' : u.role === 'viewer' ? 'Viewer (app, view only)' : 'Surgeon'}
                   {u.role !== 'admin' && u.adminServiceIds.length > 0 && (
@@ -193,6 +194,16 @@ export function PeoplePage({ currentUserId }: { currentUserId: string }) {
                   </label>
                 )}
               </div>
+              {draft.takesCall && (
+                <label className="check full">
+                  <input type="checkbox" checked={!!draft.occasional} onChange={(e) => setDraft({ ...draft, occasional: e.target.checked })} />{' '}
+                  Occasional cover only
+                  <span className="small muted">
+                    {' '}— you can put them on shifts by hand (for the services ticked below), but the optimizer never schedules them and
+                    they have no fair share.
+                  </span>
+                </label>
+              )}
               {draft.takesCall && (
                 <fieldset className="full" style={{ border: '1px solid var(--border)', borderRadius: 6 }}>
                   <legend className="small muted">Can cover</legend>

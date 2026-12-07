@@ -37,7 +37,7 @@ export function RequestsCalendar({
   const [selected, setSelected] = useState<string | null>(null);
 
   const services = sortServices(data.schedule.services.filter((s) => data.schedule.shifts.some((x) => x.serviceId === s.id)));
-  const pool = data.users.filter((u) => u.active && u.takesCall && (!serviceId || u.serviceIds.includes(serviceId)));
+  const pool = data.users.filter((u) => u.active && u.takesCall && !u.occasional && (!serviceId || u.serviceIds.includes(serviceId)));
   const inPool = new Set(pool.map((u) => u.id));
   const requests = data.requests.filter((r) => inPool.has(r.userId));
   const shown = requests.filter((r) => show.has(r.status));

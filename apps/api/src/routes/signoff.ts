@@ -74,7 +74,13 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
     const seeAll = user.role === 'admin';
     if (!seeAll && !user.adminServiceIds.length) throw httpError(403, 'Not allowed');
     const names = new Map(listUsers(db).map((u) => [u.id, u.name]));
-    const surgeons = listUsers(db).filter((u) => u.active && u.takesCall);
+    // Occasional cover only needs to approve when they're actually on this schedule.
+    const onSchedule = new Set(
+      (db.prepare('SELECT DISTINCT a.user_id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ?').all(p.id) as {
+        user_id: string;
+      }[]).map((r) => r.user_id),
+    );
+    const surgeons = listUsers(db).filter((u) => u.active && u.takesCall && (!u.occasional || onSchedule.has(u.id)));
     const published = new Map(
       (db.prepare('SELECT * FROM published_services WHERE period_id = ?').all(p.id) as { service_id: string; published_at: string; published_by: string | null }[]).map(
         (r) => [r.service_id, r],

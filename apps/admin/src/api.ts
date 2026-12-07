@@ -27,6 +27,8 @@ export interface User {
   adminServiceIds: string[];
   /** Must choose a new password before using the app or console. */
   mustChangePassword?: boolean;
+  /** Occasional cover: put on shifts by hand only; the optimizer never schedules them. */
+  occasional?: boolean;
 }
 
 export interface Period {

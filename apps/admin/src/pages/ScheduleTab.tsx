@@ -56,6 +56,11 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<OptimizeSummary | null>(null);
   const [options, setOptions] = useState<{ list: ScheduleOption[]; body: { serviceIds?: string[]; kinds?: string[] } } | null>(null);
+  // An option being previewed: the views below show it instead of the saved schedule (read-only).
+  const [previewRank, setPreviewRank] = useState<number | null>(null);
+  const previewOpt = options?.list.find((o) => o.rank === previewRank) ?? null;
+  const assignments = previewOpt ? previewOpt.preview : schedule.assignments;
+  const shown: PeriodData = previewOpt ? { ...data, schedule: { ...schedule, assignments } } : data;
   // What "optimize" and "clear" act on: the overall admin can pick any part;
   // team admins only their own teams' weekdays.
   const weekdayServices = schedule.services.filter(
@@ -81,15 +86,17 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   );
 
   const shiftById = useMemo(() => new Map(schedule.shifts.map((s) => [s.id, s])), [schedule.shifts]);
-  const owner = useMemo(() => new Map(schedule.assignments.map((a) => [a.shiftId, a])), [schedule.assignments]);
+  const owner = useMemo(() => new Map(assignments.map((a) => [a.shiftId, a])), [assignments]);
   const problems = useMemo(() => {
     const m = new Map<string, string[]>();
+    // Rule checks are for the saved schedule, not a preview.
+    if (previewOpt) return m;
     for (const v of report.violations) {
       if (v.type === 'unassigned') continue;
       for (const id of v.shiftIds) m.set(id, [...(m.get(id) ?? []), v.message]);
     }
     return m;
-  }, [report.violations]);
+  }, [report.violations, previewOpt]);
   const pool = users.filter((u) => u.active && u.takesCall);
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
 
@@ -135,6 +142,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
     try {
       const res = await post<{ options: ScheduleOption[] }>(`/api/periods/${p.id}/optimize/options`, scopeBody);
       setOptions({ list: res.options, body: scopeBody });
+      setPreviewRank(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -184,7 +192,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
     }
     const a = owner.get(shift.id);
     const issues = problems.get(shift.id);
-    const canEdit = canEditShift(shift) && !isViewer;
+    const canEdit = canEditShift(shift) && !isViewer && !previewOpt;
     const eligible = pool.filter((u) => u.serviceIds.includes(shift.serviceId));
     const flag = (uid: string) => {
       const rs = requests.filter((r) => r.userId === uid && r.status !== 'denied' && touches(r, shift));
@@ -311,12 +319,30 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
           data={data}
           options={options.list}
           scopeBody={options.body}
-          onCancel={() => setOptions(null)}
+          previewing={previewRank}
+          onPreview={(rank) => {
+            setPreviewRank(rank);
+            // Weekend-only options are easiest to judge on the Weekends view.
+            if (rank !== null && options.body.kinds?.every((k) => k === 'weekend') && hasWeekend) setView('weekends');
+          }}
+          onCancel={() => {
+            setOptions(null);
+            setPreviewRank(null);
+          }}
           onDone={() => {
             setOptions(null);
+            setPreviewRank(null);
             reload();
           }}
         />
+      )}
+      {previewOpt && (
+        <div className="alert warn preview-bar">
+          <span>
+            <b>Previewing option {previewOpt.rank}</b> — not saved. The schedule below shows it; the real schedule hasn’t changed.
+          </span>
+          <button className="link" onClick={() => setPreviewRank(null)}>Show the saved schedule</button>
+        </div>
       )}
 
       <div className="row no-print" style={{ marginBottom: 8 }}>
@@ -325,10 +351,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
         {hasWeekend && <button className={view === 'weekends' ? 'primary' : ''} onClick={() => setView('weekends')}>Weekends</button>}
       </div>
 
-      {view === 'calendar' && <CalendarView data={data} highlight={highlight} filter={filter} />}
+      {view === 'calendar' && <CalendarView data={shown} highlight={highlight} filter={filter} />}
 
       {view === 'weekends' && (
-        <WeekendTable data={data} cell={cell} shiftById={shiftById} owner={owner} highlight={highlight} filter={filter} />
+        <WeekendTable data={shown} cell={cell} shiftById={shiftById} owner={owner} highlight={highlight} filter={filter} />
       )}
 
       {view === 'weekdays' && (
@@ -432,11 +458,21 @@ function WeekendTable({
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
   const pool = users.filter((u) => u.active && u.takesCall && allServices.some((s) => u.serviceIds.includes(s.id)));
 
+  pool.sort((a, b) => a.name.localeCompare(b.name));
   const counts = new Map(pool.map((u) => [u.id, 0]));
+  // Each surgeon's real weekends (Fridays), for the closest gap between two.
+  const fridaysOf = new Map<string, string[]>();
   for (const s of weekends) {
     const a = owner.get(s.id);
-    if (a) counts.set(a.userId, (counts.get(a.userId) ?? 0) + 1);
+    if (!a) continue;
+    counts.set(a.userId, (counts.get(a.userId) ?? 0) + 1);
+    if (dayOfWeek(s.date) === 5) fridaysOf.set(a.userId, [...(fridaysOf.get(a.userId) ?? []), s.date]);
   }
+  const closest = (u: string) => {
+    const d = [...new Set(fridaysOf.get(u) ?? [])].sort();
+    const gaps = d.slice(1).map((x, i) => Math.round((Date.parse(x) - Date.parse(d[i])) / 6048e5));
+    return gaps.length ? Math.min(...gaps) : null;
+  };
 
   const awayLabels = (shift: Shift) => {
     const out: { text: string; strong: boolean }[] = [];
@@ -455,11 +491,21 @@ function WeekendTable({
       {allServices.length > 1 && <ServiceFilter services={allServices} filter={filter} />}
       <div className="row" style={{ marginBottom: 8 }}>
         <span className="muted small">Weekends assigned:</span>
-        {pool.map((u) => (
-          <span key={u.id} className="badge" style={highlight === u.id ? { outline: '2px solid var(--accent)' } : undefined}>
-            {u.name} · {counts.get(u.id)}
-          </span>
-        ))}
+        {pool.map((u) => {
+          const gap = closest(u.id);
+          const dates = [...new Set(fridaysOf.get(u.id) ?? [])].sort();
+          return (
+            <span
+              key={u.id}
+              className="badge"
+              style={highlight === u.id ? { outline: '2px solid var(--accent)' } : undefined}
+              title={dates.length ? `Weekends: ${dates.map((d) => longDate(d, { weekday: false })).join(', ')}` : undefined}
+            >
+              {u.name} · {counts.get(u.id)}
+              {gap !== null && <span className="muted" style={{ fontWeight: 400 }}> · closest {gap} wk</span>}
+            </span>
+          );
+        })}
       </div>
       <div className="sched-wrap">
         <table className="sched">

@@ -31,6 +31,8 @@ export interface User {
   adminServiceIds: string[];
   /** Must choose a new password before using the app (new account, or the admin set or reset it). */
   mustChangePassword: boolean;
+  /** Occasional cover only: can be put on shifts by hand, but the optimizer never schedules them or gives them a fair share. */
+  occasional: boolean;
 }
 
 export interface Period {
@@ -81,6 +83,7 @@ function toUser(db: Db, r: Row): User {
     serviceIds,
     adminServiceIds,
     mustChangePassword: !!r.must_change_password,
+    occasional: !!r.occasional,
   };
 }
 
@@ -127,10 +130,24 @@ export function listRoutine(db: Db): RoutineDay[] {
 }
 
 /** Surgeons who take part in the call pool, in the optimizer's shape. */
-export function callPool(db: Db): Surgeon[] {
+/**
+ * Everyone who can be on call, for checking a schedule. Occasional-cover
+ * surgeons are included (their shifts are checked against the rules) with no
+ * fair share.
+ */
+export function callPool(db: Db): (Surgeon & { occasional: boolean })[] {
   return listUsers(db)
     .filter((u) => u.active && u.takesCall)
-    .map((u) => ({ id: u.id, name: u.name, fte: u.fte, serviceIds: u.serviceIds }));
+    .map((u) => ({ id: u.id, name: u.name, fte: u.occasional ? 0 : u.fte, serviceIds: u.serviceIds, occasional: u.occasional }));
+}
+
+/**
+ * The call pool as the optimizer sees it: occasional-cover surgeons can't be
+ * picked for anything (no services), but shifts already given to them by hand
+ * stay theirs and count for rest rules.
+ */
+export function optimizerPool(db: Db): Surgeon[] {
+  return callPool(db).map(({ occasional, ...u }) => (occasional ? { ...u, serviceIds: [] } : u));
 }
 
 export function toService(

@@ -1,4 +1,3 @@
-import { longDate } from '@call-planner/core';
 import { useState } from 'react';
 import { post } from '../api';
 import type { PeriodData } from './Period';
@@ -7,11 +6,14 @@ export interface ScheduleOption {
   rank: number;
   cost: number;
   assignments: { shiftId: string; userId: string }[];
+  /** The whole schedule with this option in place (including cross-cover), for previewing. */
+  preview: { shiftId: string; userId: string; locked?: boolean; source?: 'backup' }[];
   changedFromBest: number;
   unassigned: number;
   requests: { honored: number; total: number };
   weekends: { minGapWeeks: number; avgGapWeeks: number; spread: number } | null;
   longestRun: number;
+  longestWeekRun: number;
 }
 
 type Shift = PeriodData['schedule']['shifts'][number];
@@ -27,14 +29,17 @@ export function OptimizeOptions({
   scopeBody,
   onDone,
   onCancel,
+  previewing,
+  onPreview,
 }: {
   data: PeriodData;
   options: ScheduleOption[];
   scopeBody: { serviceIds?: string[]; kinds?: string[] };
   onDone: () => void;
   onCancel: () => void;
+  previewing: number | null;
+  onPreview: (rank: number | null) => void;
 }) {
-  const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shiftById = new Map(data.schedule.shifts.map((s) => [s.id, s]));
@@ -52,21 +57,6 @@ export function OptimizeOptions({
     }
   };
 
-  /** Each surgeon's weekends (Fridays) in an option, with the closest gap. */
-  const weekendsBy = (o: ScheduleOption) => {
-    const m = new Map<string, string[]>();
-    for (const a of o.assignments) {
-      const s = shiftById.get(a.shiftId) as Shift | undefined;
-      if (s?.kind === 'weekend' && new Date(`${s.date}T12:00Z`).getUTCDay() === 5) m.set(a.userId, [...(m.get(a.userId) ?? []), s.date]);
-    }
-    return [...m]
-      .map(([u, dates]) => {
-        dates.sort();
-        const gaps = dates.slice(1).map((d, i) => Math.round((Date.parse(d) - Date.parse(dates[i])) / 6048e5));
-        return { u, name: nameOf.get(u) ?? '?', dates, min: gaps.length ? Math.min(...gaps) : null };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  };
   const best = (pick: (o: ScheduleOption) => number | undefined, high: boolean) => {
     const vals = options.map(pick).filter((v): v is number => v !== undefined);
     return vals.length ? (high ? Math.max(...vals) : Math.min(...vals)) : undefined;
@@ -75,6 +65,7 @@ export function OptimizeOptions({
   const bestMinGap = best((o) => o.weekends?.minGapWeeks, true);
   const bestSpread = best((o) => o.weekends?.spread, false);
   const bestRun = best((o) => o.longestRun || undefined, false);
+  const bestWeekRun = best((o) => o.longestWeekRun || undefined, false);
   const mark = (good: boolean) => (good && options.length > 1 ? 'opt-best' : '');
 
   return (
@@ -84,8 +75,8 @@ export function OptimizeOptions({
         <button className="link" onClick={onCancel} disabled={busy}>Cancel</button>
       </div>
       <p className="muted small">
-        Each option keeps locked shifts and approved time off. Nothing changes until you pick one. Best value in each row is
-        highlighted.
+        Each option keeps locked shifts, occasional cover and approved time off. Nothing changes until you pick one. The best
+        value in each row is ticked.
       </p>
       {error && <div className="alert error">{error}</div>}
       <div className="opt-grid" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
@@ -114,8 +105,14 @@ export function OptimizeOptions({
               )}
               {o.longestRun > 0 && (
                 <>
-                  <dt>Longest run on one team’s weekday call</dt>
-                  <dd className={mark(o.longestRun === bestRun)}>{o.longestRun} day{o.longestRun > 1 ? 's' : ''} in a row</dd>
+                  <dt>Most days in a row on one team’s weekday call</dt>
+                  <dd className={mark(o.longestRun === bestRun)}>{o.longestRun} day{o.longestRun > 1 ? 's' : ''}</dd>
+                </>
+              )}
+              {o.longestWeekRun > 0 && (
+                <>
+                  <dt>Most weeks in a row (week-long teams)</dt>
+                  <dd className={mark(o.longestWeekRun === bestWeekRun)}>{o.longestWeekRun} week{o.longestWeekRun > 1 ? 's' : ''}</dd>
                 </>
               )}
               {o.unassigned > 0 && (
@@ -127,35 +124,16 @@ export function OptimizeOptions({
             </dl>
             <div className="row">
               <button className="primary" disabled={busy} onClick={() => apply(o)}>{busy ? 'Saving…' : 'Use this one'}</button>
-              {o.weekends && (
-                <button className="link" onClick={() => setOpen(open === o.rank ? null : o.rank)}>
-                  {open === o.rank ? 'Hide weekends' : 'Show weekends'}
-                </button>
-              )}
+              <button className={previewing === o.rank ? 'active-toggle' : ''} onClick={() => onPreview(previewing === o.rank ? null : o.rank)}>
+                {previewing === o.rank ? 'Previewing ✓' : 'Preview'}
+              </button>
             </div>
           </div>
         ))}
       </div>
-      {open !== null && (
-        <table className="small" style={{ marginTop: 12 }}>
-          <thead>
-            <tr>
-              <th>Option {open}</th>
-              <th>Weekends</th>
-              <th>Closest</th>
-            </tr>
-          </thead>
-          <tbody>
-            {weekendsBy(options.find((o) => o.rank === open)!).map((r) => (
-              <tr key={r.u}>
-                <td>{r.name}</td>
-                <td>{r.dates.map((d) => longDate(d, { weekday: false })).join(' · ')}</td>
-                <td>{r.min === null ? '—' : `${r.min} wk`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        <b>Preview</b> shows an option in the calendar and tables below (including each surgeon’s weekend count and closest gap), without saving it.
+      </p>
     </div>
   );
 }

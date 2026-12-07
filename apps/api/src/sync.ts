@@ -92,6 +92,8 @@ export function yearCarry(db: Db, p: Period): Carry {
   if (!earlier.length) return out;
   const services = listServices(db);
   const surgeons = callPool(db);
+  // Occasional cover has no fair share, so nothing to even out.
+  const occasional = new Set(surgeons.filter((u) => u.occasional).map((u) => u.id));
   for (const q of earlier) {
     // Only shifts someone took count: a schedule not filled in yet (or
     // locum-covered shifts) shouldn't count as everyone being under.
@@ -106,6 +108,7 @@ export function yearCarry(db: Db, p: Period): Carry {
       assignments,
     });
     for (const st of stats) {
+      if (occasional.has(st.userId)) continue;
       const c = (out[st.userId] ??= { day: 0, night: 0, weekend: 0 });
       for (const k of SHIFT_KINDS) c[k] += st.counts[k] - st.targets[k];
     }

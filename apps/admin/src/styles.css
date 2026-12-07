@@ -103,6 +103,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .alert.error { background: var(--bad-bg); color: var(--bad); }
 .alert.info { background: var(--surface-2); }
 .alert.ok { background: var(--ok-bg); color: var(--ok); }
+.alert.warn { background: var(--warn-bg); color: var(--warn); }
 
 .stepper { display: flex; gap: 0; margin: 4px 0 4px; flex-wrap: wrap; }
 .step { flex: 1; min-width: 150px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); }
@@ -153,6 +154,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .form-grid > *, .form-grid fieldset { min-width: 0; }
 .form-grid input, .form-grid select { max-width: 100%; }
 
+/* Review & sign-off action bar */
+.review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); border-radius: 10px 10px 0 0; }
+
 /* Optimizer options side by side */
 .opt-grid { display: grid; gap: 12px; }
 .opt-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -162,6 +166,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .opt-metrics dd.opt-best { color: var(--ok); }
 .opt-metrics dd.opt-best::before { content: '✓ '; }
 .bad-text { color: var(--bad); }
+.active-toggle { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.preview-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 5; }
 
 @media (max-width: 760px) {
   .opt-grid { grid-template-columns: 1fr !important; }

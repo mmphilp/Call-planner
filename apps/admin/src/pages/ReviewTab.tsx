@@ -30,12 +30,12 @@ export function ReviewTab({ data, reload }: { data: PeriodData; reload: () => vo
         <h2>Review &amp; sign-off</h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
           {p.status === 'review'
-            ? 'Surgeons can see this proposed schedule in the app, flag any assignment they think is wrong, and approve their own schedule. Fix flags on the Schedule tab, then mark each one below. '
+            ? 'Surgeons can see the proposed schedule in the app, flag any assignment they think is wrong, and approve their own schedule. Fix flags on the Schedule tab, then mark each one below. Once everyone has approved, publish it. '
             : p.status === 'published'
-              ? 'This schedule is published. Sign-offs and flags from review are below. '
-              : 'Send the schedule for review from the Overview tab: surgeons will see it as proposed, can flag assignments and approve their own schedule. '}
-          Each service’s scheduler signs off their service, and can publish it on its own once it’s ready; a published service is
-          final for its surgeons and re-optimizing leaves it alone.
+              ? 'This schedule is published. Approvals and flags from review are below. '
+              : 'When the schedule is ready, send it for review: surgeons see it as proposed in the app, can flag assignments and approve their own schedule. It isn’t final, and doesn’t go into calendars, until you publish. '}
+          A service can also be published on its own once its surgeons have approved; it’s then final for them and re-optimizing
+          leaves it alone.
         </p>
       </div>
 
@@ -79,9 +79,9 @@ function ApprovalText({ a, who }: { a: Approval | null; who?: string }) {
 }
 
 /**
- * Each service: published on its own or not, its scheduler's sign-off, and
- * how many of its surgeons approved. The overall admin sees every service;
- * a team scheduler sees their own.
+ * Sending for review and publishing: the whole schedule goes out for review
+ * here; once every surgeon has approved, it (or one service at a time) can be
+ * published. Each service shows how many of its surgeons approved.
  */
 function Signoff({ data, reload }: { data: PeriodData; reload: () => void }) {
   const p = data.schedule.period;
@@ -104,40 +104,85 @@ function Signoff({ data, reload }: { data: PeriodData; reload: () => void }) {
       setError((e as Error).message);
     }
   };
-  const publish = (s: SignoffService) =>
+  const services = signoff.data.services;
+  const approved = (u: SignoffService['surgeons'][number]) => !!u.approval?.current;
+  // Everyone on the schedule, once each (a surgeon can be on several services).
+  const everyone = [...new Map(services.flatMap((s) => s.surgeons).map((u) => [u.id, u])).values()];
+  const waiting = everyone.filter((u) => !approved(u));
+  const allApproved = everyone.length > 0 && waiting.length === 0;
+  const waitingText = (list: { name: string }[]) =>
+    list.length <= 6 ? list.map((u) => u.name).join(', ') : `${list.slice(0, 5).map((u) => u.name).join(', ')} and ${list.length - 5} more`;
+
+  const sendForReview = () =>
     confirm(
-      `Publish ${s.name}’s schedule now?\n\nIts surgeons see it as final in the app and their calendars, and can swap shifts. Re-optimizing leaves it alone. The rest of the schedule stays as it is.`,
-    ) && act(() => post(`/api/periods/${p.id}/services/${s.id}/publish`));
+      'Send this proposed schedule to surgeons for review?\n\nThey’ll see it in the app, can flag assignments and approve their own schedule. It won’t go into their calendars until you publish.',
+    ) && act(() => patch(`/api/periods/${p.id}`, { status: 'review' }));
+  const withdrawReview = () =>
+    confirm('Take the proposed schedule back? Surgeons will no longer see it.') && act(() => patch(`/api/periods/${p.id}`, { status: 'closed' }));
+  const publishAll = (anyway: boolean) =>
+    confirm(
+      anyway && waiting.length
+        ? `Not everyone has approved yet (waiting for ${waitingText(waiting)}).\n\n${publishQuestion(data)}`
+        : publishQuestion(data),
+    ) && act(() => patch(`/api/periods/${p.id}`, { status: 'published' }));
+  const publish = (s: SignoffService) => {
+    const notYet = s.surgeons.filter((u) => !approved(u));
+    return (
+      confirm(
+        `${notYet.length ? `Not everyone on ${s.name} has approved (waiting for ${waitingText(notYet)}).\n\n` : ''}Publish ${s.name}’s schedule now?\n\nIts surgeons see it as final in the app and their calendars, and can swap shifts. Re-optimizing leaves it alone. The rest of the schedule stays as it is.`,
+      ) && act(() => post(`/api/periods/${p.id}/services/${s.id}/publish`))
+    );
+  };
   const unpublish = (s: SignoffService) =>
     confirm(`Unpublish ${s.name}? Its surgeons see it as proposed (or not at all) again, and it leaves their calendars.`) &&
     act(() => post(`/api/periods/${p.id}/services/${s.id}/unpublish`));
-  const approve = (s: SignoffService) => act(() => post(`/api/periods/${p.id}/approvals`, { kind: 'service', serviceId: s.id }));
-  const withdraw = (s: SignoffService) => act(() => post(`/api/periods/${p.id}/approvals/withdraw`, { kind: 'service', serviceId: s.id }));
   // Ask surgeons to review and approve again: their approve card comes back in the app.
   const reset = (body: { userId?: string; serviceId?: string }, question: string) =>
     confirm(`${question}\n\nThey’ll see “Please check your schedule” in the app again and can re-approve.`) &&
     act(() => post(`/api/periods/${p.id}/approvals/reset`, body));
-  const anyApproved = signoff.data.services.some((s) => s.surgeons.some((u) => u.approval));
-  // Publish everything at once (same as Publish final schedule on Overview).
-  const canPublishAll = isSuper && (p.status === 'closed' || p.status === 'review');
-  const publishAll = () => confirm(publishQuestion(data)) && act(() => patch(`/api/periods/${p.id}`, { status: 'published' }));
+  const anyApproved = everyone.some((u) => u.approval);
   const svc = servicesPublished(data);
+  const rest = svc.published.length > 0 && p.status !== 'published';
 
   return (
     <div className="card" style={{ padding: 0 }}>
-      {(canPublishAll || (isSuper && anyApproved)) && (
-        <div className="row" style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
-          <span className="muted small" style={{ flex: 1 }}>
-            {svc.published.length > 0 && p.status !== 'published' && `${svc.published.length} of ${svc.total} services published. `}
-            {isSuper && anyApproved && 'Sent out a revised schedule? Ask everyone to approve again.'}
-          </span>
-          {isSuper && anyApproved && (
-            <button onClick={() => reset({}, 'Ask every surgeon to review and approve again?')}>Ask everyone to approve again</button>
-          )}
-          {canPublishAll && (
-            <button className="primary" onClick={publishAll}>
-              {svc.published.length ? 'Publish the rest' : 'Publish all'}
-            </button>
+      {isSuper && p.status !== 'published' && (
+        <div className="review-bar">
+          {p.status === 'closed' ? (
+            <>
+              <div style={{ flex: 1 }}>
+                <b>Ready for surgeons to check?</b>
+                <div className="small muted">
+                  {data.schedule.assignments.length ? 'Send it out as a proposed schedule. Nothing is final until you publish.' : 'Build the schedule on the Schedule tab first.'}
+                </div>
+              </div>
+              <button className="primary" disabled={!data.schedule.assignments.length} onClick={sendForReview}>
+                Send for review
+              </button>
+              <button className="link" disabled={!data.schedule.assignments.length} onClick={() => publishAll(false)}>
+                Publish without review
+              </button>
+            </>
+          ) : (
+            <>
+              <div style={{ flex: 1 }}>
+                <b>{allApproved ? 'Everyone has approved' : `${everyone.length - waiting.length} of ${everyone.length} surgeons have approved`}</b>
+                <div className="small muted">
+                  {allApproved
+                    ? `Ready to publish${rest ? ' the rest of the schedule' : ''}.`
+                    : `Waiting for ${waitingText(waiting)}.`}
+                </div>
+              </div>
+              {allApproved ? (
+                <button className="primary" onClick={() => publishAll(false)}>
+                  {rest ? 'Publish the rest' : 'Publish'}
+                </button>
+              ) : (
+                <button onClick={() => publishAll(true)}>Publish anyway</button>
+              )}
+              {anyApproved && <button onClick={() => reset({}, 'Ask every surgeon to review and approve again?')}>Ask everyone to approve again</button>}
+              <button className="link" onClick={withdrawReview}>Withdraw from review</button>
+            </>
           )}
         </div>
       )}
@@ -146,15 +191,15 @@ function Signoff({ data, reload }: { data: PeriodData; reload: () => void }) {
         <thead>
           <tr>
             <th>Service</th>
-            <th>Scheduler sign-off</th>
             <th>Surgeons approved</th>
             <th>Published</th>
           </tr>
         </thead>
         <tbody>
-          {signoff.data.services.map((s) => {
-            const ok = s.surgeons.filter((u) => u.approval?.current).length;
+          {services.map((s) => {
+            const ok = s.surgeons.filter(approved).length;
             const stale = s.surgeons.filter((u) => u.approval && !u.approval.current).length;
+            const ready = s.surgeons.length > 0 && ok === s.surgeons.length;
             return (
               <tr key={s.id} className="change-row">
                 <td>
@@ -163,20 +208,9 @@ function Signoff({ data, reload }: { data: PeriodData; reload: () => void }) {
                   {s.coversWeekend && <div className="small muted">Weekends</div>}
                 </td>
                 <td>
-                  <ApprovalText a={s.approval} />
-                  {s.canApprove && (
-                    <div className="row small" style={{ marginTop: 4 }}>
-                      {(!s.approval || !s.approval.current) && (
-                        <button className="link" onClick={() => approve(s)}>{s.approval ? 'Approve again' : 'Approve'}</button>
-                      )}
-                      {s.approval && <button className="link danger" onClick={() => withdraw(s)}>Withdraw</button>}
-                    </div>
-                  )}
-                </td>
-                <td>
                   <details>
                     <summary>
-                      {ok} of {s.surgeons.length}
+                      {ready ? <span className="badge approved">All {ok}</span> : `${ok} of ${s.surgeons.length}`}
                       {stale > 0 && <span className="badge pending" style={{ marginLeft: 6 }}>{stale} changed since</span>}
                     </summary>
                     <table className="small" style={{ marginTop: 6 }}>
@@ -221,10 +255,15 @@ function Signoff({ data, reload }: { data: PeriodData; reload: () => void }) {
                         </div>
                       )}
                     </>
-                  ) : s.canPublish ? (
+                  ) : !s.canPublish ? (
+                    <span className="muted">Not yet</span>
+                  ) : p.status === 'review' && ready ? (
                     <button onClick={() => publish(s)}>Publish {s.name}</button>
                   ) : (
-                    <span className="muted">Not yet</span>
+                    <span className="small muted">
+                      {p.status === 'review' ? 'Waiting for approvals' : 'Not sent for review'} ·{' '}
+                      <button className="link" onClick={() => publish(s)}>publish anyway</button>
+                    </span>
                   )}
                 </td>
               </tr>

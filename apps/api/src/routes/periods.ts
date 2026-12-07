@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   applyTeamRules,
   backupMap,
+  coverFromBackup,
   dayOfWeek,
   DEFAULT_RULES,
   evaluateSchedule,
@@ -26,6 +27,7 @@ import { carryAdjust, evaluatePeriod, lastWeekends, yearCarry, regenerate as syn
 import { canEditShift, canView, dateStr, httpError, me, parse, requireAdmin, requireScheduler, requireViewer } from '../http';
 import {
   callPool,
+  optimizerPool,
   getPeriod,
   listAssignments,
   listPeriods,
@@ -95,6 +97,9 @@ interface HolidayOccurrence {
     crossCover: boolean;
   }[];
 }
+
+/** SQL: the assignment isn't an occasional-cover surgeon's (those are only changed by hand). */
+const NOT_OCCASIONAL = 'user_id NOT IN (SELECT id FROM users WHERE occasional = 1)';
 
 export function periodRoutes(app: FastifyInstance, db: Db) {
   /** Load a period the current user is allowed to see. */
@@ -352,8 +357,10 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     // Services already published on their own are left as they are.
     const scopeOf = scopeFor(me(req), body);
     const inScope = (s: { serviceId: string; kind: ShiftKind }) => scopeOf(s) && !isLive(p, s.serviceId);
-    const pool = callPool(db);
+    const pool = optimizerPool(db);
     const inPool = new Set(pool.map((u) => u.id));
+    // Occasional cover is only ever put on by hand: keep those shifts as they are.
+    const occasional = new Set(callPool(db).filter((u) => u.occasional).map((u) => u.id));
 
     const services = listServices(db);
     const all = nameShifts(applyTeamRules(poolShifts(db, p.id), services), p.holidays);
@@ -367,8 +374,8 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     // Shifts outside the scope keep their current assignee (and still count
     // for rest rules and fairness); unfilled ones there are left alone.
     const fixed = current.filter((a) => shiftById.has(a.shiftId) && !scopedIds.has(a.shiftId));
-    const lockedInScope = current.filter((a) => a.locked && scopedIds.has(a.shiftId));
-    const open = scoped.filter((s) => !byShift.get(s.id)?.locked);
+    const lockedInScope = current.filter((a) => (a.locked || occasional.has(a.userId)) && scopedIds.has(a.shiftId));
+    const open = scoped.filter((s) => !byShift.get(s.id)?.locked && !occasional.has(byShift.get(s.id)?.userId ?? ''));
     const fixedIds = new Set(fixed.map((a) => a.shiftId));
     const common = {
       surgeons: pool,
@@ -403,13 +410,22 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
       ).size;
       return { seed, result, toSave, routineCount: routine.length, weekCount };
     };
-    return { run, scoped, scopedIds, shiftById, requests, inPool };
+    /** The whole schedule a run gives, as it would be saved: its picks plus cross-cover. */
+    const preview = (result: OptimizeResult) => {
+      const cover = coverFromBackup(all, result.assignments, services);
+      return [
+        ...result.assignments.map(({ shiftId, userId }) => ({ shiftId, userId, locked: byShift.get(shiftId)?.locked || undefined })),
+        ...cover.map(({ shiftId, userId }) => ({ shiftId, userId, source: 'backup' as const })),
+      ];
+    };
+    return { run, preview, scoped, scopedIds, shiftById, requests, inPool, services, pool };
   };
 
   /** Replace the unlocked assignments in scope with these. */
   const savePlan = (p: Period, scopedIds: Set<string>, assignments: { shiftId: string; userId: string }[]) => {
     transaction(db, () => {
-      const del = db.prepare('DELETE FROM assignments WHERE shift_id = ? AND locked = 0');
+      // Occasional cover stays: it was put on by hand.
+      const del = db.prepare(`DELETE FROM assignments WHERE shift_id = ? AND locked = 0 AND ${NOT_OCCASIONAL}`);
       for (const id of scopedIds) del.run(id);
       const ins = db.prepare('INSERT OR IGNORE INTO assignments (shift_id, user_id, locked) VALUES (?, ?, 0)');
       for (const a of assignments) if (scopedIds.has(a.shiftId)) ins.run(a.shiftId, a.userId);
@@ -455,14 +471,20 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
 
     const scopedWeekends = plan.scoped.some((s) => s.kind === 'weekend');
     return {
-      options: kept.map((r, k) => ({
-        rank: k + 1,
-        cost: r.result.cost,
-        assignments: r.toSave.map(({ shiftId, userId }) => ({ shiftId, userId })),
-        changedFromBest: k === 0 ? 0 : differs(kept[0], r),
-        unassigned: plan.scoped.filter((s) => !r.result.assignments.some((a) => a.shiftId === s.id)).length,
-        ...optionMetrics(r.result, plan, scopedWeekends),
-      })),
+      options: kept.map((r, k) => {
+        const preview = plan.preview(r.result);
+        const filled = new Set(preview.map((a) => a.shiftId));
+        return {
+          rank: k + 1,
+          cost: r.result.cost,
+          assignments: r.toSave.map(({ shiftId, userId }) => ({ shiftId, userId })),
+          // The whole schedule with this option in place, for previewing it.
+          preview,
+          changedFromBest: k === 0 ? 0 : differs(kept[0], r),
+          unassigned: plan.scoped.filter((s) => !filled.has(s.id)).length,
+          ...optionMetrics(r.result, plan, scopedWeekends),
+        };
+      }),
     };
   });
 
@@ -503,21 +525,32 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     }
     const dev = result.stats.filter((st) => st.targets.weekend > 0).map((st) => st.counts.weekend - st.targets.weekend);
 
-    // Longest run of one surgeon on the same team's weekday call, working day to working day.
+    // Longest run of one surgeon on a team's weekday call: working day to
+    // working day, or week to week for week-long teams. Teams with only one
+    // surgeon who can take the call are left out (they can't take turns).
+    const teamSize = new Map<string, number>();
+    for (const u of plan.pool) for (const id of u.serviceIds) teamSize.set(id, (teamSize.get(id) ?? 0) + 1);
+    const weekly = new Set(plan.services.filter((sv) => sv.weekdayMode === 'week').map((sv) => sv.id));
     let longestRun = 0;
-    const seq = new Map<string, { date: string; userId: string }[]>();
+    let longestWeekRun = 0;
+    const seq = new Map<string, { slot: string; userId: string }[]>();
     for (const a of result.assignments) {
       const s = plan.shiftById.get(a.shiftId);
-      if (!s || s.kind === 'weekend' || !inScope.has(s.id)) continue;
-      const k = `${s.serviceId}|${s.kind}`;
-      seq.set(k, [...(seq.get(k) ?? []), { date: s.date, userId: a.userId }]);
+      if (!s || s.kind === 'weekend' || !inScope.has(s.id) || (teamSize.get(s.serviceId) ?? 0) < 2) continue;
+      const k = weekly.has(s.serviceId) ? `${s.serviceId}|week` : `${s.serviceId}|${s.kind}`;
+      const list = seq.get(k) ?? [];
+      seq.set(k, list);
+      const slot = weekly.has(s.serviceId) ? weekStart(s.date) : s.date;
+      // A week-long team's week counts once, by whoever has its first day.
+      if (!list.some((x) => x.slot === slot)) list.push({ slot, userId: a.userId });
     }
-    for (const list of seq.values()) {
-      list.sort((a, b) => a.date.localeCompare(b.date));
+    for (const [k, list] of seq) {
+      list.sort((a, b) => a.slot.localeCompare(b.slot));
       let run = 0;
       list.forEach((x, i) => {
         run = i > 0 && list[i - 1].userId === x.userId ? run + 1 : 1;
-        longestRun = Math.max(longestRun, run);
+        if (k.endsWith('|week')) longestWeekRun = Math.max(longestWeekRun, run);
+        else longestRun = Math.max(longestRun, run);
       });
     }
     return {
@@ -530,6 +563,7 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
           }
         : null,
       longestRun,
+      longestWeekRun,
     };
   };
 
@@ -592,7 +626,7 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     const body = parse(scopeBody.extend({ includeLocked: z.boolean().default(false) }), req.body);
     const scopeOf = scopeFor(me(req), body);
     const inScope = (s: { serviceId: string; kind: ShiftKind }) => scopeOf(s) && !isLive(p, s.serviceId);
-    const del = db.prepare(`DELETE FROM assignments WHERE shift_id = ? ${body.includeLocked ? '' : 'AND locked = 0'}`);
+    const del = db.prepare(`DELETE FROM assignments WHERE shift_id = ? ${body.includeLocked ? '' : `AND locked = 0 AND ${NOT_OCCASIONAL}`}`);
     transaction(db, () => {
       for (const s of listShifts(db, p.id)) if (inScope(s)) del.run(s.id);
     });

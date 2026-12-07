@@ -896,3 +896,35 @@ describe('schedule options and the calendar year', () => {
     expect(st.targets.weekend).toBeLessThan(other.targets.weekend);
   }, 30_000);
 });
+
+describe('occasional cover', () => {
+  it('keeps hand-picked occasional cover and never schedules them otherwise', async () => {
+    const { body: occ } = await call(adminToken, 'POST', '/api/users', {
+      email: 'locum@x.org',
+      name: 'Occasional Olive',
+      password: 'password123',
+      serviceIds: ['general'],
+      occasional: true,
+    });
+    expect(occ.occasional).toBe(true);
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    const mine = 'general:weekend:2027-07-09';
+    await call(adminToken, 'PUT', `/api/periods/${p.id}/assignments/${mine}`, { userId: occ.id, locked: false });
+
+    const opt = await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 2, kinds: ['weekend'] });
+    expect(opt.body.unassignedShiftIds).toEqual([]);
+    const sched = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    const theirs = sched.assignments.filter((a: any) => a.userId === occ.id).map((a: any) => a.shiftId);
+    expect(theirs).toEqual([mine]);
+    // No fair share for them.
+    expect(opt.body.stats.find((s: any) => s.userId === occ.id).targets.weekend).toBe(0);
+
+    // Options show the whole schedule with them in it; clearing leaves them too.
+    const { options } = (await call(adminToken, 'POST', `/api/periods/${p.id}/optimize/options`, { kinds: ['weekend'], count: 2 })).body;
+    expect(options[0].preview.find((a: any) => a.shiftId === mine).userId).toBe(occ.id);
+    expect(options[0].preview.length).toBeGreaterThanOrEqual(options[0].assignments.length);
+    await call(adminToken, 'POST', `/api/periods/${p.id}/assignments/clear`, { kinds: ['weekend'] });
+    const after = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    expect(after.assignments.map((a: any) => a.shiftId)).toEqual([mine]);
+  }, 60_000);
+});

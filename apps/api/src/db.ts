@@ -275,6 +275,7 @@ function migrate(db: Db) {
   if (!userCols.includes('must_change_password')) {
     db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   }
+  if (!userCols.includes('occasional')) db.exec('ALTER TABLE users ADD COLUMN occasional INTEGER NOT NULL DEFAULT 0');
   const shiftCols = (db.prepare('PRAGMA table_info(shifts)').all() as { name: string }[]).map((c) => c.name);
   if (!shiftCols.includes('covered_by')) db.exec('ALTER TABLE shifts ADD COLUMN covered_by TEXT');
   const serviceCols = (db.prepare('PRAGMA table_info(services)').all() as { name: string }[]).map((c) => c.name);
