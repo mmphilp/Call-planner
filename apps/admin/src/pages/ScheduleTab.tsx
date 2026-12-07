@@ -90,6 +90,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const weekdayServices = schedule.services.filter(
     (s) => (s.coversWeekdayDay || s.coversWeekdayNight) && (isSuper || me.adminServiceIds.includes(s.id)),
   );
+  const hasWeekendShifts = schedule.shifts.some((s) => s.kind === 'weekend');
   const scopes: Scope[] = [
     ...(isSuper ? [{ key: 'all', label: 'Everything' }] : weekdayServices.length > 1 ? [{ key: 'all', label: 'All my teams’ weekdays' }] : []),
     ...(isSuper && schedule.shifts.some((s) => s.kind === 'weekend') ? [{ key: 'weekends', label: 'Weekends only', kinds: ['weekend' as const] }] : []),
@@ -100,6 +101,8 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const inScope = (s: ScheduledShift) =>
     canEditShift(s) && (!scope?.serviceIds || scope.serviceIds.includes(s.serviceId)) && (!scope?.kinds || scope.kinds.includes(s.kind));
   const scopeBody = { serviceIds: scope?.serviceIds, kinds: scope?.kinds };
+  // Comparing options is for weekend call only, so it shows with Everything or Weekends only, not a weekday team.
+  const canCompare = isSuper && hasWeekendShifts && (scope?.key === 'all' || scope?.key === 'weekends');
   const poolCount = schedule.shifts.filter((s) => !s.coveredBy && inScope(s)).length;
   const locumCount = schedule.shifts.filter((s) => s.coveredBy && inScope(s)).length;
   const hasWeekday = schedule.shifts.some((s) => s.kind !== 'weekend');
@@ -164,9 +167,12 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
     setError(null);
     setSummary(null);
     try {
-      const res = await post<{ options: ScheduleOption[] }>(`/api/periods/${p.id}/optimize/options`, scopeBody);
-      setOptions({ list: res.options, body: scopeBody });
+      // Options are for weekend call only.
+      const body = { kinds: ['weekend'] };
+      const res = await post<{ options: ScheduleOption[] }>(`/api/periods/${p.id}/optimize/options`, body);
+      setOptions({ list: res.options, body });
       setPreviewRank(null);
+      setView('weekends');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -286,9 +292,9 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
               {busy ? 'Optimizing…' : `Optimize ${scopes.length === 1 && scope ? scope.label.toLowerCase() : ''}`.trim()}
             </button>
           )}
-          {scopes.length > 0 && (
-            <button disabled={!editable || busy || !scope} onClick={compare} title="Work out three different schedules and pick one">
-              {comparing ? 'Working out options…' : 'Compare 3 options'}
+          {canCompare && (
+            <button disabled={!editable || busy} onClick={compare} title="Work out three different weekend schedules and pick one">
+              {comparing ? 'Working out options…' : 'Compare 3 weekend options'}
             </button>
           )}
           {comparing && <span className="muted small">This runs the optimizer several times and can take 10–20 seconds.</span>}

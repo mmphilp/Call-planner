@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Compare 3 options is for weekend call only.** The button is now **Compare 3 weekend options**. It shows only when Everything or Weekends only is picked, never for a weekday team, and it always works out weekend schedules. When the options are ready, the Weekends view opens.
 - **Views never hide every service.** If the remembered "Show:" filter would leave the weekend or weekday table (or the Calendar) with no services, all of them show, and the filter row appears whenever something is hidden, even with only one service. This brings back the surgeon dropdowns in the weekend table.
 - The optimize summary is only red when shifts couldn't be filled; leftover rule problems show as a yellow note.
 - **Delete a whole schedule** at any stage, from the bottom of its Overview tab. Everything in it goes: shifts, assignments, requests, flags, approvals and the change log. Beyond an empty draft, you type **yes** to confirm. A published schedule also disappears from surgeons' apps and calendars.
