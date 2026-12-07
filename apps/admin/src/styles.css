@@ -237,3 +237,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 .req-chip.denied { border-style: dotted; opacity: 0.55; text-decoration: line-through; }
 .req-chip.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
 .row > .req-chip { display: inline-block; width: auto; cursor: default; }
+
+.sort-head { color: inherit; font: inherit; font-weight: inherit; text-decoration: none; padding: 0; }
+.sort-head:hover { color: var(--accent); }

@@ -1,4 +1,4 @@
-import { requestDates, timeOfDay, type ShiftKind } from '@call-planner/core';
+import { byLastName, requestDates, timeOfDay, type ShiftKind } from '@call-planner/core';
 import { useEffect, useRef, useState } from 'react';
 import { del, patch, post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
@@ -11,6 +11,9 @@ export const TYPE_LABEL: Record<RequestRow['type'], string> = {
   prefer_on: 'Prefer on',
 };
 
+type SortKey = 'surgeon' | 'dates';
+const SORT_KEY = 'call-planner-requests-sort';
+
 const KIND_LABEL: Record<ShiftKind, string> = { day: 'Days', night: 'Nights', weekend: 'Weekends' };
 
 export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => void }) {
@@ -21,7 +24,37 @@ export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => 
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<RequestRow | null>(null);
   const outcomes = new Map(data.report.requestOutcomes.map((o) => [o.requestId, o]));
-  const rows = data.requests.filter((r) => filter === 'all' || r.status === filter);
+  const [sort, setSort] = useState<{ by: SortKey; desc: boolean }>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(SORT_KEY) ?? '') as { by: SortKey; desc: boolean };
+    } catch {
+      return { by: 'dates', desc: false };
+    }
+  });
+  const sortBy = (by: SortKey) => {
+    const next = { by, desc: sort.by === by ? !sort.desc : false };
+    setSort(next);
+    try {
+      localStorage.setItem(SORT_KEY, JSON.stringify(next));
+    } catch {
+      /* not remembered */
+    }
+  };
+  const byDates = (a: RequestRow, b: RequestRow) =>
+    a.startDate.localeCompare(b.startDate) || (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.endDate.localeCompare(b.endDate);
+  const rows = data.requests
+    .filter((r) => filter === 'all' || r.status === filter)
+    .sort((a, b) => {
+      const c = sort.by === 'surgeon' ? byLastName(a.userName, b.userName) || byDates(a, b) : byDates(a, b) || byLastName(a.userName, b.userName);
+      return sort.desc ? -c : c;
+    });
+  const header = (by: SortKey, label: string) => (
+    <th>
+      <button className="link sort-head" onClick={() => sortBy(by)} title={`Sort by ${label.toLowerCase()}`}>
+        {label} <span className={sort.by === by ? '' : 'muted'}>{sort.by === by ? (sort.desc ? '▼' : '▲') : '↕'}</span>
+      </button>
+    </th>
+  );
 
   const act = (fn: () => Promise<unknown>) => async () => {
     setError(null);
@@ -61,9 +94,9 @@ export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => 
         <table>
           <thead>
             <tr>
-              <th>Surgeon</th>
+              {header('surgeon', 'Surgeon')}
               <th>Type</th>
-              <th>Dates</th>
+              {header('dates', 'Dates')}
               <th>Applies to</th>
               <th>Note</th>
               <th>Status</th>
