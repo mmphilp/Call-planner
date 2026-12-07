@@ -1,4 +1,4 @@
-import { dayOfWeek, eachDay, longDate, longSpan, MONTH_NAMES, weekStart, type Shift } from '@call-planner/core';
+import { byLastName, dayOfWeek, eachDay, longDate, longSpan, MONTH_NAMES, weekStart, type Shift } from '@call-planner/core';
 import { useMemo, useState } from 'react';
 import { post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
@@ -458,7 +458,7 @@ function WeekendTable({
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
   const pool = users.filter((u) => u.active && u.takesCall && allServices.some((s) => u.serviceIds.includes(s.id)));
 
-  pool.sort((a, b) => a.name.localeCompare(b.name));
+  pool.sort((a, b) => byLastName(a.name, b.name));
   const counts = new Map(pool.map((u) => [u.id, 0]));
   // Each surgeon's real weekends (Fridays), for the closest gap between two.
   const fridaysOf = new Map<string, string[]>();

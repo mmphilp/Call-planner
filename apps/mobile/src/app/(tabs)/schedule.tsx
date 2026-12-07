@@ -104,7 +104,7 @@ export default function ScheduleScreen() {
     () =>
       (full?.services ?? [])
         .filter((sv) => full!.shifts.some((x) => x.serviceId === sv.id))
-        .sort((a, b) => Number(!!a.coversWeekend) - Number(!!b.coversWeekend) || a.name.localeCompare(b.name)),
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
     [full],
   );
   // By default a surgeon sees their own services plus the weekend service; others see everything.

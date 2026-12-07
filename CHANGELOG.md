@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Surgeons are listed by last name** everywhere (console and app): "Dr. Avery Chen" sorts under C. Titles like Dr. and letters like MD are ignored. **Services are listed alphabetically**, weekend services included.
 - **Deleting a service** works again. Its empty shift slots in unpublished schedules are removed with it. If people are on some of its shifts, it says how many and in which schedules, and asks again. A service in a published schedule can't be deleted; untick its coverage to leave it out of new schedules.
 - **Weekends spread out.** The optimizer now spaces each surgeon's weekends as evenly as it can over the schedule, instead of only avoiding back-to-back weekends. That includes the gap from their last weekend in the previous schedule. Time-off requests still come first. (Demo half-year: the shortest gap for anyone went from 2 weeks to 9.)
 - **Compare 3 options.** Next to Optimize on the Schedule tab. It works out several schedules and shows the three best side by side: time-off requests kept, the closest two weekends anyone gets, the average gap, weekend balance, and the longest run on one team's weekday call. **Show weekends** lists each surgeon's weekends. Nothing changes until you click **Use this one**.

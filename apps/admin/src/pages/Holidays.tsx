@@ -1,4 +1,4 @@
-import { dayOfWeek, longDate } from '@call-planner/core';
+import { byLastName, dayOfWeek, longDate } from '@call-planner/core';
 import { get, type Schedule, type User } from '../api';
 import { useLoad } from '../useLoad';
 
@@ -37,7 +37,7 @@ export function HolidaysPage() {
   if (!data) return <div className="muted">Loading…</div>;
 
   const service = new Map(data.services.map((s) => [s.id, s]));
-  const pool = data.users.filter((u) => u.takesCall).sort((a, b) => a.name.localeCompare(b.name));
+  const pool = data.users.filter((u) => u.takesCall).sort((a, b) => byLastName(a.name, b.name));
   const columns = data.history;
   const covered = (o: Occurrence, userId: string) => o.covers.filter((c) => c.userId === userId);
   const total = (userId: string) => columns.filter((o) => covered(o, userId).length).length;

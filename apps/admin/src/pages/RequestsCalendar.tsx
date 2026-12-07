@@ -1,4 +1,4 @@
-import { addDays, DAY_NAMES, dayOfWeek, eachDay, longDate, longDateRange, MONTH_NAMES, type ShiftKind } from '@call-planner/core';
+import { addDays, byLastName, DAY_NAMES, dayOfWeek, eachDay, longDate, longDateRange, MONTH_NAMES, type ShiftKind } from '@call-planner/core';
 import { useState } from 'react';
 import type { RequestRow } from '../api';
 import type { PeriodData } from './Period';
@@ -108,7 +108,7 @@ export function RequestsCalendar({
         {cells.map((d, i) => {
           if (!d) return <div key={i} className="cal-cell empty" />;
           const inPeriod = d >= p.startDate && d <= p.endDate;
-          const today = shown.filter((r) => on(r, d)).sort((a, b) => a.userName.localeCompare(b.userName));
+          const today = shown.filter((r) => on(r, d)).sort((a, b) => byLastName(a.userName, b.userName));
           const avail = available(d);
           return (
             <div key={d} className={`cal-cell ${dayOfWeek(d) % 6 === 0 ? 'wknd' : ''} ${holidays.has(d) ? 'holiday' : ''}`}>

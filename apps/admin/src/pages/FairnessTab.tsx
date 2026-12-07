@@ -1,4 +1,4 @@
-import { longDateRange, SHIFT_KINDS, type ShiftKind } from '@call-planner/core';
+import { byLastName, longDateRange, SHIFT_KINDS, type ShiftKind } from '@call-planner/core';
 import { useState } from 'react';
 import { get, type Hospital } from '../api';
 import { useLoad } from '../useLoad';
@@ -68,7 +68,7 @@ function Breakdown({ data, view, hospitals }: { data: PeriodData; view: 'service
       : [...totals.keys()].sort((a, b) => (a === 'all' ? 1 : b === 'all' ? -1 : label(a).localeCompare(label(b))));
   const people = users
     .filter((u) => table.has(u.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => byLastName(a.name, b.name));
   const rowTotal = (row?: Map<string, Tally>) => {
     const t = empty();
     for (const v of row?.values() ?? []) for (const k of SHIFT_KINDS) t[k] += v[k];
@@ -138,7 +138,7 @@ function Count({ value, target, carry }: { value: number; target: number; carry?
 export function FairnessTab({ data }: { data: PeriodData }) {
   const { report, requests, users } = data;
   const fte = new Map(users.map((u) => [u.id, u.fte]));
-  const stats = [...report.stats].sort((a, b) => a.name.localeCompare(b.name));
+  const stats = [...report.stats].sort((a, b) => byLastName(a.name, b.name));
   const unmet = report.requestOutcomes.filter((o) => !o.honored);
   const byId = new Map(requests.map((r) => [r.id, r]));
   const [view, setView] = useState<View>('total');

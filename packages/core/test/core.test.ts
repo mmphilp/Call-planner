@@ -482,3 +482,18 @@ describe('spacing and taking turns', () => {
     expect(result.stats.reduce((n, s) => n + s.targets.weekend, 0)).toBeCloseTo(shifts.filter((s) => s.kind === 'weekend').length, 0);
   });
 });
+
+describe('sorting names', () => {
+  it('sorts people by surname, ignoring titles and letters after the name', async () => {
+    const { byLastName, lastNameKey } = await import('../src');
+    expect(lastNameKey('Dr. Avery Chen')).toBe('chen avery');
+    expect(lastNameKey('Jane Smith, MD')).toBe('smith jane');
+    expect(['Matthew Philp', 'Dr. Avery Chen', 'Goda Savulionyte', 'Lindsay Kuo', 'Tatyan Clarke'].sort(byLastName)).toEqual([
+      'Dr. Avery Chen',
+      'Tatyan Clarke',
+      'Lindsay Kuo',
+      'Matthew Philp',
+      'Goda Savulionyte',
+    ]);
+  });
+});

@@ -8,6 +8,7 @@ import {
   type Shift,
   type ShiftKind,
   type Surgeon,
+  byLastName,
 } from '@call-planner/core';
 import type { Db } from './db';
 import { calendarHolidays, normalizeHolidays, type CalendarHoliday, type PeriodHoliday } from './holidays';
@@ -99,7 +100,8 @@ export function getUserRowByEmail(db: Db, email: string): Row | undefined {
 }
 
 export function listUsers(db: Db): User[] {
-  return (db.prepare('SELECT * FROM users ORDER BY name').all() as Row[]).map((r) => toUser(db, r));
+  // Surnames first: "Dr. Avery Chen" sorts under C.
+  return (db.prepare('SELECT * FROM users').all() as Row[]).map((r) => toUser(db, r)).sort((a, b) => byLastName(a.name, b.name));
 }
 
 export function setUserServices(db: Db, userId: string, serviceIds: string[]) {
@@ -181,7 +183,7 @@ function hospitalsByService(db: Db) {
 
 export function listServices(db: Db) {
   const hospitals = hospitalsByService(db);
-  return (db.prepare('SELECT * FROM services ORDER BY sort, name').all() as Row[]).map((r) => ({
+  return (db.prepare('SELECT * FROM services ORDER BY name COLLATE NOCASE').all() as Row[]).map((r) => ({
     ...toService(r),
     hospitalIds: hospitals.get(r.id) ?? [],
   }));

@@ -63,11 +63,9 @@ export function useServiceFilter(): ServiceFilterState {
   };
 }
 
-/** Alphabetical, with weekend-block services after the weekday teams. */
+/** Alphabetical by name. */
 export function sortServices<T extends Service>(services: T[]): T[] {
-  return [...services].sort(
-    (a, b) => Number(a.coversWeekend) - Number(b.coversWeekend) || a.name.localeCompare(b.name),
-  );
+  return [...services].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
 /** "Show: ☑ Colorectal ☑ Endocrine …" checkboxes. */
