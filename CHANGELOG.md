@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Optimize all weekdays at once.** The dropdown next to Optimize has a new **All weekdays (no weekends)** choice. It fills every service's weekday day and night call together, including shared night pools, and leaves the weekend schedule as it is. Locked shifts are still kept, and Clear unlocked works on the same choice.
 - **Compare 3 options is for weekend call only.** The button is now **Compare 3 weekend options**. It shows only when Everything or Weekends only is picked, never for a weekday team, and it always works out weekend schedules. When the options are ready, the Weekends view opens.
 - **Views never hide every service.** If the remembered "Show:" filter would leave the weekend or weekday table (or the Calendar) with no services, all of them show, and the filter row appears whenever something is hidden, even with only one service. This brings back the surgeon dropdowns in the weekend table.
 - The optimize summary is only red when shifts couldn't be filled; leftover rule problems show as a yellow note.

@@ -93,7 +93,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const hasWeekendShifts = schedule.shifts.some((s) => s.kind === 'weekend');
   const scopes: Scope[] = [
     ...(isSuper ? [{ key: 'all', label: 'Everything' }] : weekdayServices.length > 1 ? [{ key: 'all', label: 'All my teams’ weekdays' }] : []),
-    ...(isSuper && schedule.shifts.some((s) => s.kind === 'weekend') ? [{ key: 'weekends', label: 'Weekends only', kinds: ['weekend' as const] }] : []),
+    ...(isSuper && hasWeekendShifts ? [{ key: 'weekends', label: 'Weekends only', kinds: ['weekend' as const] }] : []),
+    ...(isSuper && weekdayServices.length > 0 && hasWeekendShifts
+      ? [{ key: 'weekdays', label: 'All weekdays (no weekends)', kinds: ['day' as const, 'night' as const] }]
+      : []),
     ...weekdayServices.map((s) => ({ key: s.id, label: `${s.name} weekdays`, serviceIds: [s.id], kinds: ['day' as const, 'night' as const] })),
   ];
   const [scopeKey, setScopeKey] = useState(scopes[0]?.key ?? 'all');

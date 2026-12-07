@@ -308,6 +308,14 @@ describe('team admins and routine days', () => {
     expect(handDays.every((s: any) => who2.get(s.id) === who.get(s.id))).toBe(true);
     expect(after.shifts.filter((s: any) => s.kind === 'weekend').every((s: any) => who2.has(s.id))).toBe(true);
     expect(after.shifts.filter((s: any) => s.serviceId === 'general' && s.kind !== 'weekend').some((s: any) => who2.has(s.id))).toBe(false);
+
+    // Then all weekdays at once: every weekday shift filled, weekends left as they were.
+    expect((await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 4, kinds: ['day', 'night'] })).status).toBe(200);
+    const last = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    const who3 = new Map(last.assignments.map((a: any) => [a.shiftId, a.userId]));
+    const weekends = after.shifts.filter((s: any) => s.kind === 'weekend');
+    expect(weekends.every((s: any) => who3.get(s.id) === who2.get(s.id))).toBe(true);
+    expect(last.shifts.filter((s: any) => s.serviceId === 'general' && s.kind !== 'weekend' && !s.coveredBy).every((s: any) => who3.has(s.id))).toBe(true);
   }, 30_000);
 });
 
