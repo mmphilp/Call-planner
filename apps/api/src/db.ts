@@ -205,6 +205,17 @@ CREATE TABLE IF NOT EXISTS published_services (
   PRIMARY KEY (period_id, service_id)
 );
 
+-- Services sent for review on their own, before the whole schedule: their
+-- surgeons see them as proposed, can flag and approve. (When the whole
+-- schedule is in review, the period's status says so instead.)
+CREATE TABLE IF NOT EXISTS review_services (
+  period_id TEXT NOT NULL REFERENCES periods(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  sent_at TEXT NOT NULL,
+  sent_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  PRIMARY KEY (period_id, service_id)
+);
+
 -- Sign-offs: a surgeon approving their own schedule ('surgeon', subject = user
 -- id) or a service scheduler approving their service ('service', subject =
 -- service id). The fingerprint is of the assignments approved, so a later

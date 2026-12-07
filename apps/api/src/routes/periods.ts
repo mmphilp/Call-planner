@@ -38,7 +38,9 @@ import {
   poolShifts,
   listUsers,
   isLive,
+  isVisible,
   LIVE_SQL,
+  REVIEW_SQL,
   type Period,
   type User,
 } from '../repo';
@@ -257,6 +259,8 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
       }
       // Unpublishing the whole schedule unpublishes every service too.
       if (p.status === 'published') db.prepare('DELETE FROM published_services WHERE period_id = ?').run(p.id);
+      // Out of review (withdrawn, reopened or published): services sent on their own go back too.
+      if (body.status !== 'review') db.prepare('DELETE FROM review_services WHERE period_id = ?').run(p.id);
     }
     return getPeriod(db, p.id)!;
   });
@@ -277,9 +281,9 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     const p = visiblePeriod(req, req.params.id);
     const isAdmin = canView(me(req));
     const people = listUsers(db).map((u) => ({ id: u.id, name: u.name, phone: u.phone }));
-    // Before review, surgeons see only the services already published on their own.
+    // Surgeons see the services out for review (proposed) or published.
     const whole = isAdmin || p.status === 'published' || p.status === 'review';
-    const shifts = listShifts(db, p.id).filter((s) => whole || isLive(p, s.serviceId));
+    const shifts = listShifts(db, p.id).filter((s) => whole || isVisible(p, s.serviceId));
     const liveShift = new Set(shifts.map((s) => s.id));
     return {
       period: p,
@@ -689,7 +693,7 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
         `SELECT s.*, p.status AS period_status, ${LIVE_SQL} AS live FROM assignments a
          JOIN shifts s ON s.id = a.shift_id
          JOIN periods p ON p.id = s.period_id
-         WHERE a.user_id = ? AND (p.status = 'review' OR ${LIVE_SQL}) AND s.end >= ?
+         WHERE a.user_id = ? AND (${REVIEW_SQL} OR ${LIVE_SQL}) AND s.end >= ?
          ORDER BY s.start`,
       )
       .all(me(req).id, q.from ?? '0000') as any[];

@@ -52,6 +52,8 @@ export interface Period {
   publishedAt: string | null;
   /** Services published on their own before the whole schedule. */
   publishedServiceIds: string[];
+  /** Services sent for review on their own (the whole schedule in review is status 'review'). */
+  reviewServiceIds: string[];
 }
 
 export interface RequestRow extends CallRequest {
@@ -226,17 +228,32 @@ function toPeriod(r: Row): Period {
     rules: JSON.parse(r.rules_json),
     publishedAt: r.published_at ?? null,
     publishedServiceIds: [],
+    reviewServiceIds: [],
   };
 }
 
 /** Services published on their own ahead of the whole schedule. */
 function withPublishedServices(db: Db, p: Period): Period {
   const rows = db.prepare('SELECT service_id FROM published_services WHERE period_id = ?').all(p.id) as { service_id: string }[];
-  return { ...p, publishedServiceIds: rows.map((r) => r.service_id) };
+  const review = db.prepare('SELECT service_id FROM review_services WHERE period_id = ?').all(p.id) as { service_id: string }[];
+  return { ...p, publishedServiceIds: rows.map((r) => r.service_id), reviewServiceIds: review.map((r) => r.service_id) };
 }
 
 /** Is this service's part of the schedule final (whole schedule published, or the service on its own)? */
 export const isLive = (p: Period, serviceId: string) => p.status === 'published' || p.publishedServiceIds.includes(serviceId);
+
+/** Is this service's part out for review (proposed: surgeons see it, can flag and approve), and not yet published? */
+export const inReview = (p: Period, serviceId: string) =>
+  !isLive(p, serviceId) && (p.status === 'review' || p.reviewServiceIds.includes(serviceId));
+
+/** Can surgeons see this service's part of the schedule (proposed or final)? */
+export const isVisible = (p: Period, serviceId: string) => isLive(p, serviceId) || inReview(p, serviceId);
+
+/** Is any of this schedule out for review? */
+export const anyInReview = (p: Period) => p.status === 'review' || p.reviewServiceIds.some((id) => !isLive(p, id));
+
+/** SQL: shift `s` (in period `p`) is out for review, wholly or by its service. */
+export const REVIEW_SQL = `(p.status = 'review' OR EXISTS (SELECT 1 FROM review_services rs WHERE rs.period_id = s.period_id AND rs.service_id = s.service_id))`;
 
 /** SQL: shift `s` (in period `p`) is published, wholly or by its service. */
 export const LIVE_SQL = `(p.status = 'published' OR EXISTS (SELECT 1 FROM published_services ps WHERE ps.period_id = s.period_id AND ps.service_id = s.service_id))`;

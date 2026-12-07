@@ -34,8 +34,17 @@ export interface Period {
   requestDeadline: string | null;
   /** Services published on their own ahead of the whole schedule (final for their surgeons). */
   publishedServiceIds?: string[];
+  /** Services sent for review on their own, before the whole schedule (proposed for their surgeons). */
+  reviewServiceIds?: string[];
   /** Holiday markers: actual dates, and the hospital's observed days when they differ. */
   calendarHolidays: { date: string; name: string; observed: boolean }[];
+}
+
+/** Is this service's part (or, with no service, any part) of the schedule out for review: proposed, can be flagged and approved? */
+export function inReview(p: Period, serviceId?: string): boolean {
+  const live = (id: string) => p.status === 'published' || !!p.publishedServiceIds?.includes(id);
+  if (serviceId) return !live(serviceId) && (p.status === 'review' || !!p.reviewServiceIds?.includes(serviceId));
+  return p.status === 'review' || !!p.reviewServiceIds?.some((id) => !live(id));
 }
 
 export interface MyShift {

@@ -46,6 +46,8 @@ export interface Period {
   publishedAt: string | null;
   /** Services published on their own ahead of the whole schedule. */
   publishedServiceIds: string[];
+  /** Services sent for review on their own (the whole schedule in review is status 'review'). */
+  reviewServiceIds?: string[];
 }
 
 export interface RequestRow extends CallRequest {
@@ -114,6 +116,9 @@ export interface SignoffService {
   coversWeekend: boolean;
   published: { at: string | null; by: { id: string; name: string } | null; whole: boolean } | null;
   canPublish: boolean;
+  /** Out for review: with the whole schedule, or sent on its own. */
+  review: { whole: boolean; at: string | null; by: { id: string; name: string } | null } | null;
+  canSendForReview: boolean;
   approval: Approval | null;
   canApprove: boolean;
   surgeons: { id: string; name: string; approval: Approval | null }[];

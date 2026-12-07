@@ -6,7 +6,7 @@ import { useMe } from '../me';
 import { useLoad } from '../useLoad';
 import { ChangesTab } from './ChangesTab';
 import { FairnessTab } from './FairnessTab';
-import { STATUS_LABEL } from './Periods';
+import { statusLabel } from './Periods';
 import { servicesPublished } from './publish';
 import { RequestsTab } from './RequestsTab';
 import { ReviewTab } from './ReviewTab';
@@ -58,7 +58,7 @@ export function PeriodPage() {
             <Link to="/periods">Schedules</Link> /
           </div>
           <h1>
-            {p.label} <span className={`badge ${p.status}`}>{STATUS_LABEL[p.status]}</span>
+            {p.label} <span className={`badge ${p.status}`}>{statusLabel(p)}</span>
           </h1>
         </div>
         <a className="btn" href={`/api/periods/${p.id}/export.csv`} onClick={downloadCsv(p)}>

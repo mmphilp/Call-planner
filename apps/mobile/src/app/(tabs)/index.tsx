@@ -4,7 +4,7 @@ import { Pressable, View } from 'react-native';
 import { ApprovalCard } from '@/components/ApprovalCard';
 import { MyCalendar, shiftsOnDay } from '@/components/MyCalendar';
 import { Badge, Card, Chip, Empty, ErrorText, Screen, SectionHeader, T, useApi } from '@/components/ui';
-import { api, type MyApproval, type MyShift, type Period } from '@/lib/api';
+import { api, inReview, type MyApproval, type MyShift, type Period } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { holidayMap, kindLabel, monthLabel, nowLocal, shiftSpan, longDate, todayStr } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
@@ -64,7 +64,7 @@ export default function MyCallScreen() {
       {/* Schedules out for review: approve your own call (surgeons who take call). */}
       {user?.takesCall &&
         data?.periods
-          .filter((p) => p.status === 'review')
+          .filter((p) => inReview(p))
           .map((p) => (
             <ApprovalCard key={p.id} period={p} approval={data.approvals.find((a) => a.periodId === p.id)} onChange={reload} />
           ))}

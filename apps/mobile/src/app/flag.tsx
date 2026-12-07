@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Badge, Button, Card, ErrorText, SectionHeader, T } from '@/components/ui';
-import { api, type Flag, type Schedule } from '@/lib/api';
+import { api, inReview as serviceInReview, type Flag, type Schedule } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { confirmAsync, notify } from '@/lib/dialogs';
 import { FLAG_STATUS } from '@/lib/flags';
@@ -36,7 +36,7 @@ export default function FlagScreen() {
   const ownerId = schedule?.assignments.find((a) => a.shiftId === shiftId)?.userId;
   const owner = schedule?.people.find((p) => p.id === ownerId);
   const open = flags.find((f) => f.status === 'open');
-  const inReview = schedule?.period.status === 'review';
+  const inReview = !!schedule && !!shift && serviceInReview(schedule.period, shift.serviceId);
 
   const send = async () => {
     setBusy(true);

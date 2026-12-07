@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { MonthCoverage } from '@/components/MonthCoverage';
 import { Badge, Card, Chip, Empty, ErrorText, Screen, SectionHeader, T, useApi } from '@/components/ui';
-import { api, type Flag, type Hospital, type Period, type Schedule } from '@/lib/api';
+import { api, inReview, type Flag, type Hospital, type Period, type Schedule } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { addDays, dayOfWeek, holidayMap, kindLabel, longDate, monthDay, monthLabel, nowLocal, shiftSpan, todayStr } from '@/lib/format';
 import { useTheme } from '@/lib/theme';
@@ -45,7 +45,7 @@ export default function ScheduleScreen() {
   // Published schedules, and proposed ones out for review.
   const published = useMemo(
     () =>
-      (periods.data ?? []).filter((p) => p.status === 'published' || p.status === 'review' || (p.publishedServiceIds?.length ?? 0) > 0),
+      (periods.data ?? []).filter((p) => p.status === 'published' || inReview(p) || (p.publishedServiceIds?.length ?? 0) > 0),
     [periods.data],
   );
   const [periodId, setPeriodId] = useState<string | null>(null);
@@ -66,15 +66,15 @@ export default function ScheduleScreen() {
     setPeriodId(
       (
         published.find((p) => p.status === 'published' && p.startDate <= today && today <= p.endDate) ??
-        published.find((p) => p.status === 'review') ??
+        published.find((p) => inReview(p)) ??
         published[0]
       ).id,
     );
   }, [published, periodId]);
 
   // My flags on a proposed schedule, refreshed when coming back from flagging.
-  const inReview = full?.period.status === 'review';
-  const canFlag = inReview && user?.role !== 'viewer';
+  const reviewing = !!full && inReview(full.period);
+  const canFlag = reviewing && user?.role !== 'viewer';
   const [flags, setFlags] = useState<Flag[]>([]);
   useFocusEffect(
     useCallback(() => {
@@ -162,7 +162,7 @@ export default function ScheduleScreen() {
       key={s.id}
       flagged={flagged.has(s.id)}
       updated={!!full?.changedShiftIds?.includes(s.id)}
-      onPress={canFlag && !full?.period.publishedServiceIds?.includes(s.serviceId) ? () => router.push({ pathname: '/flag', params: { shiftId: s.id, periodId: schedule!.period.id } }) : undefined}
+      onPress={canFlag && full && inReview(full.period, s.serviceId) ? () => router.push({ pathname: '/flag', params: { shiftId: s.id, periodId: schedule!.period.id } }) : undefined}
       label={`${services.get(s.serviceId)?.name} · ${kindLabel(s)}`}
       sub={withTimes ? shiftSpan(s) : undefined}
       color={services.get(s.serviceId)?.color}
@@ -180,9 +180,9 @@ export default function ScheduleScreen() {
       {periods.data && !published.length && (
         <Empty title="No published schedule yet" body="You’ll see the full group schedule here once it’s published." />
       )}
-      {inReview && (
+      {reviewing && (
         <Card style={{ gap: 4, borderColor: t.warn }}>
-          <T bold>Proposed schedule — not final</T>
+          <T bold>{full?.period.status === 'review' ? 'Proposed schedule — not final' : 'Some services are proposed — not final yet'}</T>
           <T muted size={13}>
             {canFlag
               ? 'The scheduler is asking everyone to check it. Tap any assignment that looks wrong to flag it.'
@@ -193,7 +193,7 @@ export default function ScheduleScreen() {
       {published.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
           {published.map((p) => (
-            <Chip key={p.id} label={p.status === 'review' ? `${p.label} (proposed)` : p.status === 'published' ? p.label : `${p.label} (part published)`} selected={p.id === periodId} onPress={() => setPeriodId(p.id)} />
+            <Chip key={p.id} label={p.status === 'published' ? p.label : p.status === 'review' ? `${p.label} (proposed)` : inReview(p) ? `${p.label} (part proposed)` : `${p.label} (part published)`} selected={p.id === periodId} onPress={() => setPeriodId(p.id)} />
           ))}
         </ScrollView>
       )}

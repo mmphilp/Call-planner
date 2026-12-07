@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import { Badge, Button, Card, Empty, ErrorText, Screen, SectionHeader, T, useApi } from '@/components/ui';
-import { api, type CallRequest, type Flag, type Period, type Trade } from '@/lib/api';
+import { api, inReview as periodInReview, type CallRequest, type Flag, type Period, type Trade } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { confirmAsync, notify } from '@/lib/dialogs';
 import { FLAG_STATUS } from '@/lib/flags';
@@ -99,7 +99,7 @@ export default function RequestsScreen() {
 /** Flags you sent on proposed schedules, and what the scheduler did. */
 function Flags({ flags, periods }: { flags: Flag[]; periods: Period[] }) {
   // Keep flags from schedules still in review, plus any the scheduler answered.
-  const inReview = new Set(periods.filter((p) => p.status === 'review').map((p) => p.id));
+  const inReview = new Set(periods.filter((p) => periodInReview(p)).map((p) => p.id));
   const shown = flags.filter((f) => inReview.has(f.periodId) || (f.status !== 'withdrawn' && f.status !== 'open'));
   if (!shown.length) return null;
   return (

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { logStatus, snapshotOnPublish } from '../changelog';
 import type { Db } from '../db';
 import { canEditService, canView, httpError, me, parse } from '../http';
-import { getPeriod, isLive, listServices, listUsers, type Period, type User } from '../repo';
+import { anyInReview, getPeriod, inReview, isLive, isVisible, listServices, listUsers, type Period, type User } from '../repo';
 
 interface ApprovalRow {
   period_id: string;
@@ -32,8 +32,8 @@ const hash = (parts: string[]) => createHash('sha1').update(parts.join('\n')).di
  *   a team scheduler sees their own services and the surgeons in them.
  */
 export function signoffRoutes(app: FastifyInstance, db: Db) {
-  /** What a surgeon's approval covers: the shifts they're on in this period. */
-  const surgeonPrint = (periodId: string, userId: string) =>
+  /** Older approvals: one fingerprint of every shift they're on in this period. */
+  const legacyPrint = (periodId: string, userId: string) =>
     hash(
       (
         db
@@ -41,6 +41,34 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
           .all(periodId, userId) as { id: string }[]
       ).map((r) => r.id),
     );
+  /**
+   * What a surgeon's approval covers, per service they can see (out for
+   * review or published): the shifts they're on in it. Services are sent for
+   * review at different times, so each is approved (and goes stale) on its own.
+   */
+  const surgeonPrints = (p: Period, userId: string): Record<string, string> => {
+    const user = listUsers(db).find((u) => u.id === userId);
+    const rows = db
+      .prepare('SELECT s.id, s.service_id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND a.user_id = ? ORDER BY s.id')
+      .all(p.id, userId) as { id: string; service_id: string }[];
+    const ids = new Set([...(user?.serviceIds ?? []), ...rows.map((r) => r.service_id)]);
+    const out: Record<string, string> = {};
+    for (const sid of ids) {
+      if (!isVisible(p, sid)) continue;
+      out[sid] = hash(rows.filter((r) => r.service_id === sid).map((r) => r.id));
+    }
+    return out;
+  };
+  /** Is this approval still good for one service (or, with no service, for everything they can see)? */
+  const approvedFor = (p: Period, row: ApprovalRow, current: Record<string, string>, serviceId?: string) => {
+    if (!row.fingerprint.startsWith('{')) return row.fingerprint === legacyPrint(p.id, row.subject);
+    const stored = JSON.parse(row.fingerprint) as Record<string, string>;
+    const keys = serviceId ? [serviceId] : Object.keys(current);
+    return keys.every((k) => stored[k] !== undefined && stored[k] === current[k]);
+  };
+  /** Did this approval cover the service at all (it was out for review then)? */
+  const covered = (row: ApprovalRow, serviceId: string) =>
+    !row.fingerprint.startsWith('{') || (JSON.parse(row.fingerprint) as Record<string, string>)[serviceId] !== undefined;
   /** What a service approval covers: who's on each of the service's shifts. */
   const servicePrint = (periodId: string, serviceId: string) =>
     hash(
@@ -63,8 +91,8 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
     return p;
   };
 
-  /** Surgeons can sign off once they can see their schedule. */
-  const surgeonCanSee = (p: Period) => p.status === 'review' || p.status === 'published' || p.publishedServiceIds.length > 0;
+  /** Surgeons can sign off once they can see some of their schedule. */
+  const surgeonCanSee = (p: Period) => p.status === 'published' || anyInReview(p) || p.publishedServiceIds.length > 0;
   /** Schedulers sign off and publish once the schedule is being built. */
   const building = (p: Period) => p.status === 'closed' || p.status === 'review';
 
@@ -89,10 +117,19 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
     const services = listServices(db).filter(
       (s) => (seeAll || user.adminServiceIds.includes(s.id)) && db.prepare('SELECT 1 FROM shifts WHERE period_id = ? AND service_id = ? LIMIT 1').get(p.id, s.id),
     );
-    const surgeonApproval = (id: string) => {
+    const prints = new Map<string, Record<string, string>>();
+    const printsOf = (id: string) => prints.get(id) ?? (prints.set(id, surgeonPrints(p, id)), prints.get(id)!);
+    /** A surgeon's approval of one service: none until it covered that service. */
+    const surgeonApproval = (id: string, serviceId: string) => {
       const a = approval(p.id, 'surgeon', id);
-      return a ? { at: a.created_at, note: a.note, current: a.fingerprint === surgeonPrint(p.id, id) } : null;
+      if (!a || !covered(a, serviceId)) return null;
+      return { at: a.created_at, note: a.note, current: approvedFor(p, a, printsOf(id), serviceId) };
     };
+    const sent = new Map(
+      (db.prepare('SELECT * FROM review_services WHERE period_id = ?').all(p.id) as { service_id: string; sent_at: string; sent_by: string | null }[]).map(
+        (r) => [r.service_id, r],
+      ),
+    );
     return {
       status: p.status,
       services: services.map((s) => {
@@ -111,6 +148,17 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
                 ? { at: pub.published_at, by: pub.published_by ? { id: pub.published_by, name: names.get(pub.published_by) ?? '' } : null, whole: false }
                 : null,
           canPublish: mayEdit && building(p),
+          // Out for review: with the whole schedule, or sent on its own.
+          review: inReview(p, s.id)
+            ? p.status === 'review'
+              ? { whole: true, at: null, by: null }
+              : {
+                  whole: false,
+                  at: sent.get(s.id)?.sent_at ?? null,
+                  by: sent.get(s.id)?.sent_by ? { id: sent.get(s.id)!.sent_by!, name: names.get(sent.get(s.id)!.sent_by!) ?? '' } : null,
+                }
+            : null,
+          canSendForReview: mayEdit && p.status === 'closed' && !isLive(p, s.id),
           approval: a
             ? {
                 at: a.created_at,
@@ -122,10 +170,55 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
           canApprove: mayEdit && (building(p) || p.status === 'published'),
           surgeons: surgeons
             .filter((u) => u.serviceIds.includes(s.id))
-            .map((u) => ({ id: u.id, name: u.name, approval: surgeonApproval(u.id) })),
+            .map((u) => ({ id: u.id, name: u.name, approval: surgeonApproval(u.id, s.id) })),
         };
       }),
     };
+  });
+
+  /** Send one service's part out for review on its own: its surgeons see it as proposed, and can flag and approve. */
+  app.post<{ Params: { id: string; serviceId: string } }>('/api/periods/:id/services/:serviceId/review', async (req) => {
+    const user = me(req);
+    const p = period(req);
+    if (!canEditService(user, req.params.serviceId)) throw httpError(403, 'You can only send your own team’s schedule');
+    if (p.status === 'review') throw httpError(409, 'The whole schedule is already out for review');
+    if (p.status !== 'closed') throw httpError(409, p.status === 'published' ? 'The whole schedule is already published' : 'Close requests before sending for review');
+    if (isLive(p, req.params.serviceId)) throw httpError(409, 'Already published');
+    if (!db.prepare('SELECT 1 FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND s.service_id = ? LIMIT 1').get(p.id, req.params.serviceId)) {
+      throw httpError(409, 'Build this service’s schedule first');
+    }
+    const r = db
+      .prepare('INSERT OR IGNORE INTO review_services (period_id, service_id, sent_at, sent_by) VALUES (?, ?, ?, ?)')
+      .run(p.id, req.params.serviceId, new Date().toISOString(), user.id);
+    if (r.changes) logStatus(db, p.id, user.id, 'review', req.params.serviceId);
+    return getPeriod(db, p.id);
+  });
+
+  /**
+   * Take one service back from review. If the whole schedule was out, the
+   * other services stay out (each now sent on its own).
+   */
+  app.post<{ Params: { id: string; serviceId: string } }>('/api/periods/:id/services/:serviceId/withdraw-review', async (req) => {
+    const user = me(req);
+    const p = period(req);
+    if (!canEditService(user, req.params.serviceId)) throw httpError(403, 'You can only withdraw your own team’s schedule');
+    if (!inReview(p, req.params.serviceId)) throw httpError(409, 'This service isn’t out for review');
+    const now = new Date().toISOString();
+    db.exec('BEGIN');
+    try {
+      if (p.status === 'review') {
+        const ins = db.prepare('INSERT OR IGNORE INTO review_services (period_id, service_id, sent_at, sent_by) VALUES (?, ?, ?, ?)');
+        for (const s of listServices(db)) if (s.id !== req.params.serviceId && !isLive(p, s.id)) ins.run(p.id, s.id, now, user.id);
+        db.prepare("UPDATE periods SET status = 'closed' WHERE id = ?").run(p.id);
+      }
+      db.prepare('DELETE FROM review_services WHERE period_id = ? AND service_id = ?').run(p.id, req.params.serviceId);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    logStatus(db, p.id, user.id, 'closed', req.params.serviceId);
+    return getPeriod(db, p.id);
   });
 
   /** Publish one service's part of the schedule ahead of the rest. */
@@ -167,7 +260,7 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
     if (body.kind === 'surgeon') {
       if (!user.takesCall || user.role === 'viewer') throw httpError(403, 'Only surgeons who take call approve their own schedule');
       if (!surgeonCanSee(p)) throw httpError(409, 'This schedule isn’t out for review yet');
-      return { subject: user.id, print: surgeonPrint(p.id, user.id) };
+      return { subject: user.id, print: JSON.stringify(surgeonPrints(p, user.id)) };
     }
     if (!body.serviceId) throw httpError(400, 'serviceId: required');
     if (!canEditService(user, body.serviceId)) throw httpError(403, 'You can only approve your own team’s schedule');
@@ -234,6 +327,9 @@ export function signoffRoutes(app: FastifyInstance, db: Db) {
   app.get('/api/me/approvals', async (req) => {
     const user = me(req);
     const rows = db.prepare("SELECT * FROM approvals WHERE kind = 'surgeon' AND subject = ?").all(user.id) as unknown as ApprovalRow[];
-    return rows.map((a) => ({ periodId: a.period_id, at: a.created_at, note: a.note, current: a.fingerprint === surgeonPrint(a.period_id, user.id) }));
+    return rows.flatMap((a) => {
+      const p = getPeriod(db, a.period_id);
+      return p ? [{ periodId: a.period_id, at: a.created_at, note: a.note, current: approvedFor(p, a, surgeonPrints(p, user.id)) }] : [];
+    });
   });
 }

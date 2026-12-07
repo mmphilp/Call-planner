@@ -630,8 +630,10 @@ describe('per-service publishing and sign-offs', () => {
     expect(team.services.map((x: any) => x.id)).toEqual(['hand']);
     expect(team.services[0]).toMatchObject({ published: { by: { name: 'Surgeon 2' } }, approval: { by: { name: 'Surgeon 2' }, current: true }, canPublish: true });
     expect(team.services[0].surgeons.map((x: any) => x.name)).toEqual(['Surgeon 1', 'Surgeon 2', 'Surgeon 3', 'Surgeon 4']);
-    expect(team.services[0].surgeons[0].approval).toMatchObject({ current: false, note: 'Looks good' });
+    // Surgeon 1's General shift moved: their General approval is out of date, Hand's still good.
+    expect(team.services[0].surgeons[0].approval).toMatchObject({ current: true, note: 'Looks good' });
     const all = (await call(adminToken, 'GET', `/api/periods/${p.id}/signoff`)).body;
+    expect(all.services.find((x: any) => x.id === 'general').surgeons[0].approval).toMatchObject({ current: false });
     expect(all.services.map((x: any) => x.id).sort()).toEqual(['general', 'hand']);
     expect(all.services.find((x: any) => x.id === 'general')).toMatchObject({ published: null, approval: { current: true } });
     expect(all.services.find((x: any) => x.id === 'general').surgeons).toHaveLength(8);
@@ -927,4 +929,60 @@ describe('occasional cover', () => {
     const after = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
     expect(after.assignments.map((a: any) => a.shiftId)).toEqual([mine]);
   }, 60_000);
+});
+
+describe('sending services for review separately', () => {
+  it('sends, approves and publishes one service at a time', async () => {
+    const users = (await call(adminToken, 'GET', '/api/users')).body;
+    const id = (email: string) => users.find((u: any) => u.email === email).id;
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'closed' });
+    await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 3 });
+    const [s1, s5] = [surgeonTokens[0], surgeonTokens[4]];
+
+    // Hand goes out on its own: Surgeon 1 (Hand + General) sees Hand only; Surgeon 5 (General only) sees nothing.
+    expect((await call(adminToken, 'POST', `/api/periods/${p.id}/services/hand/review`)).body.reviewServiceIds).toEqual(['hand']);
+    const seen = (await call(s1, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    expect(new Set(seen.shifts.map((x: any) => x.serviceId))).toEqual(new Set(['hand']));
+    expect((await call(s5, 'GET', '/api/me/shifts')).body).toEqual([]);
+    const mine = (await call(s1, 'GET', '/api/me/shifts')).body;
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((x: any) => x.serviceId === 'hand' && x.proposed)).toBe(true);
+
+    // Flags only on Hand.
+    const handShift = seen.assignments.find((a: any) => a.userId === id('s1@x.org')).shiftId;
+    expect((await call(s1, 'POST', '/api/flags', { shiftId: handShift, note: 'Hmm' })).status).toBe(201);
+    const generalShift = 'general:day:2027-07-06';
+    expect((await call(s1, 'POST', '/api/flags', { shiftId: generalShift, note: 'Hmm' })).status).toBe(409);
+
+    // Surgeon 1 approves Hand; General isn't covered until it goes out.
+    await call(s1, 'POST', `/api/periods/${p.id}/approvals`, { kind: 'surgeon' });
+    let so = (await call(adminToken, 'GET', `/api/periods/${p.id}/signoff`)).body;
+    const svc = (sid: string) => so.services.find((x: any) => x.id === sid);
+    const s1In = (sid: string) => svc(sid).surgeons.find((u: any) => u.id === id('s1@x.org')).approval;
+    expect(svc('hand').review).toMatchObject({ whole: false });
+    expect(svc('general')).toMatchObject({ review: null, canSendForReview: true });
+    expect(s1In('hand')).toMatchObject({ current: true });
+    expect(s1In('general')).toBeNull();
+
+    // General goes out later: Surgeon 1 needs to approve again for General, Hand stays approved.
+    await call(adminToken, 'POST', `/api/periods/${p.id}/services/general/review`);
+    so = (await call(adminToken, 'GET', `/api/periods/${p.id}/signoff`)).body;
+    expect(s1In('hand')).toMatchObject({ current: true });
+    expect(s1In('general')).toBeNull();
+    expect((await call(s1, 'GET', '/api/me/approvals')).body[0].current).toBe(false);
+    await call(s1, 'POST', `/api/periods/${p.id}/approvals`, { kind: 'surgeon' });
+    expect((await call(s1, 'GET', '/api/me/approvals')).body[0].current).toBe(true);
+
+    // Withdraw Hand; publish General on its own.
+    await call(adminToken, 'POST', `/api/periods/${p.id}/services/hand/withdraw-review`);
+    expect((await call(s1, 'POST', '/api/flags', { shiftId: handShift, note: 'Again' })).status).toBe(409);
+    expect((await call(adminToken, 'POST', `/api/periods/${p.id}/services/general/publish`)).body.publishedServiceIds).toEqual(['general']);
+
+    // Send all, then withdraw one: the rest stay out on their own.
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'review' });
+    const back = (await call(adminToken, 'POST', `/api/periods/${p.id}/services/hand/withdraw-review`)).body;
+    expect(back.status).toBe('closed');
+    expect(back.reviewServiceIds).not.toContain('hand');
+  }, 30_000);
 });

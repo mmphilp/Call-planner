@@ -13,6 +13,11 @@ export const STATUS_LABEL: Record<Period['status'], string> = {
   published: 'Published',
 };
 
+/** Status for display: "Partly in review" while some services are out for review on their own. */
+export function statusLabel(p: Period) {
+  return p.status === 'closed' && p.reviewServiceIds?.some((id) => !p.publishedServiceIds.includes(id)) ? 'Partly in review' : STATUS_LABEL[p.status];
+}
+
 /** The half-year after the latest one that exists, or the next upcoming one. */
 function nextHalf(periods: Period[]): { year: number; half: 1 | 2 } {
   if (periods.length) {
@@ -89,7 +94,7 @@ export function PeriodsPage() {
                   <Link to={`/periods/${p.id}`}>{p.label}</Link>
                 </td>
                 <td>
-                  <span className={`badge ${p.status}`}>{STATUS_LABEL[p.status]}</span>
+                  <span className={`badge ${p.status}`}>{statusLabel(p)}</span>
                 </td>
                 <td>{p.requestDeadline ? longDate(p.requestDeadline, { year: true }) : <span className="muted">—</span>}</td>
                 <td>{p.holidays.length}</td>
