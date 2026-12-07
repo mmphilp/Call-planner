@@ -269,12 +269,43 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
     return getService(db, req.params.id);
   });
 
-  app.delete<{ Params: { id: string } }>('/api/services/:id', async (req) => {
+  /**
+   * Remove a service. Its empty shift slots in unpublished schedules go with
+   * it. If anyone is on its shifts there, the first try says how many (409)
+   * and `?force=1` deletes anyway. A service in a published schedule can't be
+   * deleted (that would rewrite the published schedule); stop using it by
+   * unticking its coverage instead.
+   */
+  app.delete<{ Params: { id: string }; Querystring: { force?: string } }>('/api/services/:id', async (req) => {
     requireAdmin(req);
-    if (db.prepare('SELECT 1 FROM shifts WHERE service_id = ? LIMIT 1').get(req.params.id)) {
-      throw httpError(409, 'This service has shifts in a schedule; remove them first');
+    const service = getService(db, req.params.id);
+    if (!service) throw httpError(404, 'Service not found');
+    const periods = listPeriods(db);
+    const label = new Map(periods.map((p) => [p.id, p.label]));
+    const live = periods.filter((p) => isLive(p, service.id) && db.prepare('SELECT 1 FROM shifts WHERE period_id = ? AND service_id = ? LIMIT 1').get(p.id, service.id));
+    if (live.length) {
+      throw httpError(
+        409,
+        `${service.name} is in the published schedule ${live.map((p) => p.label).join(', ')}, so deleting it would change that schedule. To stop using it, untick its coverage (Weekday day, Weekday night, Weekend): it’s then left out of schedules that aren’t published.`,
+      );
     }
-    db.prepare('DELETE FROM services WHERE id = ?').run(req.params.id);
+    const filled = db
+      .prepare(
+        `SELECT s.period_id, COUNT(*) AS n FROM shifts s LEFT JOIN assignments a ON a.shift_id = s.id AND a.source IS NOT 'backup'
+         WHERE s.service_id = ? AND (a.user_id IS NOT NULL OR s.covered_by IS NOT NULL) GROUP BY s.period_id`,
+      )
+      .all(service.id) as { period_id: string; n: number }[];
+    if (filled.length && req.query.force !== '1') {
+      const n = filled.reduce((t, r) => t + Number(r.n), 0);
+      throw httpError(
+        409,
+        `${n} ${service.name} shift${n === 1 ? ' has' : 's have'} someone on ${n === 1 ? 'it' : 'them'} (${filled.map((r) => label.get(r.period_id)).join(', ')})`,
+      );
+    }
+    transaction(db, () => {
+      db.prepare('DELETE FROM shifts WHERE service_id = ?').run(service.id);
+      db.prepare('DELETE FROM services WHERE id = ?').run(service.id);
+    });
     syncUnpublished(db);
     return { ok: true };
   });

@@ -89,7 +89,16 @@ export function ServicesPage() {
       await del(`/api/services/${s.id}`);
       reload();
     } catch (e) {
-      setMsg({ ok: false, text: (e as Error).message });
+      const text = (e as Error).message;
+      // People are on some of its shifts: say so and ask again.
+      if (!/has someone on|have someone on/.test(text)) return setMsg({ ok: false, text });
+      if (!confirm(`${text}. Deleting ${s.name} removes those shifts from the schedule. Delete anyway?`)) return;
+      try {
+        await del(`/api/services/${s.id}?force=1`);
+        reload();
+      } catch (e2) {
+        setMsg({ ok: false, text: (e2 as Error).message });
+      }
     }
   };
 

@@ -986,3 +986,30 @@ describe('sending services for review separately', () => {
     expect(back.reviewServiceIds).not.toContain('hand');
   }, 30_000);
 });
+
+describe('deleting a service', () => {
+  it('deletes a service with only empty shifts, asks first when people are on it, refuses when published', async () => {
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    // Empty slots only: deletes straight away.
+    expect((await call(adminToken, 'DELETE', '/api/services/hand')).status).toBe(200);
+    let sched = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    expect(sched.shifts.some((s: any) => s.serviceId === 'hand')).toBe(false);
+
+    const { body: v } = await call(adminToken, 'POST', '/api/services', { name: 'Vascular', coversWeekdayDay: true, coversWeekdayNight: false, coversWeekend: false });
+    const users = (await call(adminToken, 'GET', '/api/users')).body;
+    const s1 = users.find((u: any) => u.email === 's1@x.org');
+    await call(adminToken, 'PATCH', `/api/users/${s1.id}`, { serviceIds: [...s1.serviceIds, v.id] });
+    sched = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    const shift = sched.shifts.find((s: any) => s.serviceId === v.id);
+    await call(adminToken, 'PUT', `/api/periods/${p.id}/assignments/${shift.id}`, { userId: s1.id });
+    const first = await call(adminToken, 'DELETE', `/api/services/${v.id}`);
+    expect(first.status).toBe(409);
+    expect(first.body.error).toMatch(/^1 Vascular shift has someone on it \(July–December 2027\)/);
+
+    // Published: refused even with force.
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'published' });
+    expect((await call(adminToken, 'DELETE', `/api/services/${v.id}?force=1`)).body.error).toMatch(/published schedule/);
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'closed' });
+    expect((await call(adminToken, 'DELETE', `/api/services/${v.id}?force=1`)).status).toBe(200);
+  }, 30_000);
+});
