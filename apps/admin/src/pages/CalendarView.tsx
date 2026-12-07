@@ -2,7 +2,7 @@ import { addDays, DAY_NAMES, dayOfWeek, eachDay, MONTH_NAMES } from '@call-plann
 import { useState } from 'react';
 import type { PeriodData } from './Period';
 import { serviceLabel } from '../serviceLabel';
-import { ServiceFilter, sortServices, type ServiceFilterState } from './ServiceFilter';
+import { needsFilter, ServiceFilter, sortServices, visible, type ServiceFilterState } from './ServiceFilter';
 
 type Shift = PeriodData['schedule']['shifts'][number];
 
@@ -49,10 +49,9 @@ export function CalendarView({
 
   const name = new Map(users.map((u) => [u.id, u.name]));
   const owner = new Map(schedule.assignments.map((a) => [a.shiftId, a]));
-  // Alphabetical, with weekend-block services after the weekday teams (on a
-  // Friday the weekend block starts at 5pm, after the day's team call).
+  // Alphabetical by name.
   const inSchedule = sortServices(schedule.services.filter((s) => schedule.shifts.some((x) => x.serviceId === s.id)));
-  const services = inSchedule.filter((s) => !filter.hidden.has(s.id));
+  const services = visible(inSchedule, filter);
   const svc = new Map(services.map((s) => [s.id, s]));
 
   // Shifts changed after publishing get a ✎.

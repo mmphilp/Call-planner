@@ -63,6 +63,19 @@ export function useServiceFilter(): ServiceFilterState {
   };
 }
 
+/**
+ * The services a view shows: those not hidden by the filter, but never none
+ * (if everything is hidden, show them all rather than an empty table).
+ */
+export function visible<T extends { id: string }>(services: T[], filter: ServiceFilterState): T[] {
+  const shown = services.filter((s) => !filter.hidden.has(s.id));
+  return shown.length ? shown : services;
+}
+
+/** Show the filter when there's a choice, or when something is hidden (so it can be shown again). */
+export const needsFilter = (services: { id: string }[], filter: ServiceFilterState) =>
+  services.length > 1 || services.some((s) => filter.hidden.has(s.id));
+
 /** Alphabetical by name. */
 export function sortServices<T extends Service>(services: T[]): T[] {
   return [...services].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));

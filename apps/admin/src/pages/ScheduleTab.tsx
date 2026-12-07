@@ -4,7 +4,7 @@ import { post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
 import { CalendarView } from './CalendarView';
 import { OptimizeOptions, type ScheduleOption } from './OptimizeOptions';
-import { ServiceFilter, sortServices, useServiceFilter, type ServiceFilterState } from './ServiceFilter';
+import { needsFilter, ServiceFilter, sortServices, useServiceFilter, visible, type ServiceFilterState } from './ServiceFilter';
 import type { PeriodData } from './Period';
 
 const LOCUM = '__locum__';
@@ -17,7 +17,7 @@ interface OptimizeSummary {
   routineCount: number;
   weekCount?: number;
   coverCount?: number;
-  violations: unknown[];
+  violations: { type: string }[];
   requestOutcomes: { honored: boolean }[];
 }
 
@@ -135,7 +135,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
       (s) => (s.coversWeekdayDay || s.coversWeekdayNight) && (isSuper || isViewer || me.adminServiceIds.includes(s.id)),
     ),
   );
-  const services = gridServices.filter((s) => !filter.hidden.has(s.id));
+  const services = visible(gridServices, filter);
 
   const optimize = async () => {
     const scoped = schedule.assignments.filter((a) => {
@@ -325,7 +325,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
           </p>
         )}
         {summary && (
-          <div className={`alert ${summary.unassignedShiftIds.length || summary.violations.length > summary.unassignedShiftIds.length ? 'error' : 'ok'}`} style={{ marginTop: 12, marginBottom: 0 }}>
+          <div
+            className={`alert ${summary.unassignedShiftIds.length ? 'error' : summary.violations.some((v) => v.type !== 'unassigned') ? 'warn' : 'ok'}`}
+            style={{ marginTop: 12, marginBottom: 0 }}
+          >
             Optimized: {poolCount - summary.unassignedShiftIds.length} of {poolCount} shifts filled
             {locumCount > 0 && ` (plus ${locumCount} covered by locums)`},{' '}
             {summary.requestOutcomes.filter((o) => o.honored).length} of {summary.requestOutcomes.length} requests honored
@@ -333,6 +336,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
             {!!summary.coverCount && `, ${summary.coverCount} shifts cross-covered by another team`}
             {summary.routineCount > 0 && `, ${summary.routineCount} routine days applied`}.
             {summary.unassignedShiftIds.length > 0 && ' Some shifts could not be filled without breaking a rule. Fill them by hand or relax a rule.'}
+            {(() => {
+              const n = summary.violations.filter((v) => v.type !== 'unassigned').length;
+              return n > 0 ? ` ${n} rule problem${n === 1 ? "" : "s"} in the schedule (red outlines; hover for details).` : '';
+            })()}
           </div>
         )}
         <p className="muted small" style={{ marginBottom: 0 }}>
@@ -387,7 +394,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
 
       {view === 'weekdays' && (
       <>
-      {gridServices.length > 1 && <ServiceFilter services={gridServices} filter={filter} />}
+      {needsFilter(gridServices, filter) && <ServiceFilter services={gridServices} filter={filter} />}
       <div className="tabs" style={{ marginBottom: 8 }}>
         {months.map((m) => (
           <button key={m} className={m === month ? 'active' : ''} onClick={() => setMonth(m)}>{MONTH_NAMES[m]}</button>
@@ -480,7 +487,7 @@ function WeekendTable({
 }) {
   const { schedule, requests, users } = data;
   const allServices = sortServices(schedule.services.filter((s) => s.coversWeekend));
-  const services = allServices.filter((s) => !filter.hidden.has(s.id));
+  const services = visible(allServices, filter);
   const weekends = schedule.shifts.filter((s) => s.kind === 'weekend');
   const fridays = [...new Set(weekends.map((s) => s.date))].sort();
   const nameOf = new Map(users.map((u) => [u.id, u.name]));
@@ -516,7 +523,7 @@ function WeekendTable({
 
   return (
     <>
-      {allServices.length > 1 && <ServiceFilter services={allServices} filter={filter} />}
+      {needsFilter(allServices, filter) && <ServiceFilter services={allServices} filter={filter} />}
       <details className="card breakdown" open style={{ padding: 0 }}>
         <summary>Weekends by surgeon</summary>
         <table className="small">
