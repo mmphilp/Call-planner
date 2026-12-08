@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - **App: filter My Call by kind of call.** Under Upcoming / Past / Calendar there are **Days**, **Nights** and **Weekends** tick boxes. Untick any to hide that kind of call from the list, the past list and the calendar.
 - **Sort requests by surgeon or dates.** Click the **Surgeon** or **Dates** heading in the Requests list, and click again to reverse. Surgeons sort by last name, with each surgeon's requests in date order. Your choice is remembered.
