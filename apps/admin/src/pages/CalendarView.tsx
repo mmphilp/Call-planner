@@ -1,5 +1,5 @@
 import { addDays, DAY_NAMES, dayOfWeek, eachDay, MONTH_NAMES } from '@call-planner/core';
-import { useState } from 'react';
+import { usePersisted } from '../usePersisted';
 import type { PeriodData } from './Period';
 import { serviceLabel } from '../serviceLabel';
 import { needsFilter, ServiceFilter, sortServices, visible, type ServiceFilterState } from './ServiceFilter';
@@ -41,10 +41,14 @@ export function CalendarView({
   const { schedule, users } = data;
   const p = schedule.period;
   const months = [...new Set(eachDay(p.startDate, p.endDate).map((d) => d.slice(0, 7)))];
-  const [month, setMonth] = useState(() => {
-    const today = new Date().toISOString().slice(0, 7);
-    return months.includes(today) ? today : months[0];
-  });
+  const [month, setMonth] = usePersisted(
+    `calendar-month:${p.id}`,
+    () => {
+      const today = new Date().toISOString().slice(0, 7);
+      return months.includes(today) ? today : months[0];
+    },
+    (v) => typeof v === 'string' && months.includes(v),
+  );
 
 
   const name = new Map(users.map((u) => [u.id, u.name]));

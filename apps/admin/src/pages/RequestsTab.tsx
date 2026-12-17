@@ -2,6 +2,7 @@ import { byLastName, requestDates, timeOfDay, type ShiftKind } from '@call-plann
 import { useEffect, useRef, useState } from 'react';
 import { del, patch, post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
+import { usePersisted } from '../usePersisted';
 import type { PeriodData } from './Period';
 import { RequestsCalendar } from './RequestsCalendar';
 
@@ -19,8 +20,8 @@ const KIND_LABEL: Record<ShiftKind, string> = { day: 'Days', night: 'Nights', we
 export function RequestsTab({ data, reload }: { data: PeriodData; reload: () => void }) {
   const p = data.schedule.period;
   const { isSuper } = useMe();
-  const [filter, setFilter] = useState<'all' | RequestRow['status']>('pending');
-  const [view, setView] = useState<'list' | 'calendar'>('list');
+  const [filter, setFilter] = usePersisted<'all' | RequestRow['status']>('requests-filter', 'pending', (v) => ['all', 'pending', 'approved', 'denied'].includes(v as string));
+  const [view, setView] = usePersisted<'list' | 'calendar'>('requests-view', 'list', (v) => v === 'list' || v === 'calendar');
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<RequestRow | null>(null);
   const outcomes = new Map(data.report.requestOutcomes.map((o) => [o.requestId, o]));

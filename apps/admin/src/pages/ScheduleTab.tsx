@@ -2,6 +2,7 @@ import { byLastName, dayOfWeek, requestCovers, eachDay, longDate, longSpan, MONT
 import { useMemo, useState } from 'react';
 import { post, put, type RequestRow } from '../api';
 import { useMe } from '../me';
+import { usePersisted } from '../usePersisted';
 import { CalendarView } from './CalendarView';
 import { OptimizeOptions, type ScheduleOption } from './OptimizeOptions';
 import { needsFilter, ServiceFilter, sortServices, useServiceFilter, visible, type ServiceFilterState } from './ServiceFilter';
@@ -46,8 +47,9 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const goLive = (what: string, serviceId?: string) =>
     !(published || (serviceId && liveServices.has(serviceId))) ||
     confirm(`${what}\n\nThis is published, so the change goes live in the app and calendars straight away, and is recorded in the change log.`);
-  const [month, setMonth] = useState(Number(p.startDate.slice(5, 7)) - 1);
-  const [highlight, setHighlight] = useState('');
+  // Month, view, scope and highlight are remembered for each schedule, so coming back shows the same thing.
+  const [month, setMonth] = usePersisted(`schedule-month:${p.id}`, Number(p.startDate.slice(5, 7)) - 1, (v) => typeof v === 'number');
+  const [highlight, setHighlight] = usePersisted(`schedule-highlight:${p.id}`, '', (v) => typeof v === 'string');
   const [busy, setBusy] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,7 +98,7 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
       : []),
     ...weekdayServices.map((s) => ({ key: s.id, label: `${s.name} weekdays`, serviceIds: [s.id], kinds: ['day' as const, 'night' as const] })),
   ];
-  const [scopeKey, setScopeKey] = useState(scopes[0]?.key ?? 'all');
+  const [scopeKey, setScopeKey] = usePersisted(`schedule-scope:${p.id}`, scopes[0]?.key ?? 'all', (v) => typeof v === 'string');
   const scope = scopes.find((x) => x.key === scopeKey) ?? scopes[0];
   const inScope = (s: ScheduledShift) =>
     canEditShift(s) && (!scope?.serviceIds || scope.serviceIds.includes(s.serviceId)) && (!scope?.kinds || scope.kinds.includes(s.kind));
@@ -108,8 +110,10 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
   const hasWeekday = schedule.shifts.some((s) => s.kind !== 'weekend');
   const hasWeekend = schedule.shifts.some((s) => s.kind === 'weekend');
   // Once a schedule has assignments, open on the calendar overview.
-  const [view, setView] = useState<'calendar' | 'weekdays' | 'weekends'>(
+  const [view, setView] = usePersisted<'calendar' | 'weekdays' | 'weekends'>(
+    `schedule-view:${p.id}`,
     schedule.assignments.length ? 'calendar' : hasWeekday ? 'weekdays' : 'weekends',
+    (v) => v === 'calendar' || (v === 'weekdays' && hasWeekday) || (v === 'weekends' && hasWeekend),
   );
 
   const shiftById = useMemo(() => new Map(schedule.shifts.map((s) => [s.id, s])), [schedule.shifts]);

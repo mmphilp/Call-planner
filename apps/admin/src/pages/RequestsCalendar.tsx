@@ -1,6 +1,7 @@
 import { addDays, byLastName, DAY_NAMES, dayOfWeek, eachDay, longDate, MONTH_NAMES, requestDates, type ShiftKind } from '@call-planner/core';
 import { useState } from 'react';
 import type { RequestRow } from '../api';
+import { usePersisted } from '../usePersisted';
 import type { PeriodData } from './Period';
 import { sortServices } from './ServiceFilter';
 
@@ -28,12 +29,16 @@ export function RequestsCalendar({
   const p = data.schedule.period;
   const months = [...new Set(eachDay(p.startDate, p.endDate).map((d) => d.slice(0, 7)))];
   // Open on the first month with a pending request, else the first month.
-  const [month, setMonth] = useState(() => {
-    const firstPending = data.requests.filter((r) => r.status === 'pending').map((r) => r.startDate).sort()[0];
-    const m = firstPending?.slice(0, 7);
-    return m && months.includes(m) ? m : months[0];
-  });
-  const [serviceId, setServiceId] = useState('');
+  const [month, setMonth] = usePersisted(
+    `requests-month:${p.id}`,
+    () => {
+      const firstPending = data.requests.filter((r) => r.status === 'pending').map((r) => r.startDate).sort()[0];
+      const m = firstPending?.slice(0, 7);
+      return m && months.includes(m) ? m : months[0];
+    },
+    (v) => typeof v === 'string' && months.includes(v),
+  );
+  const [serviceId, setServiceId] = usePersisted('requests-calendar-service', '', (v) => typeof v === 'string');
   const [show, setShow] = useState<Set<RequestRow['status']>>(new Set(['pending', 'approved']));
   const [warnBelow, setWarnBelow] = useState(2);
   const [selected, setSelected] = useState<string | null>(null);

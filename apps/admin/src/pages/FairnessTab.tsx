@@ -1,5 +1,5 @@
 import { byLastName, longDateRange, SHIFT_KINDS, type ShiftKind } from '@call-planner/core';
-import { useState } from 'react';
+import { usePersisted } from '../usePersisted';
 import { get, type Hospital } from '../api';
 import { useLoad } from '../useLoad';
 import type { PeriodData } from './Period';
@@ -141,7 +141,7 @@ export function FairnessTab({ data }: { data: PeriodData }) {
   const stats = [...report.stats].sort((a, b) => byLastName(a.name, b.name));
   const unmet = report.requestOutcomes.filter((o) => !o.honored);
   const byId = new Map(requests.map((r) => [r.id, r]));
-  const [view, setView] = useState<View>('total');
+  const [view, setView] = usePersisted<View>('fairness-view', 'total', (v) => v === 'total' || v === 'service' || v === 'hospital');
   const hospitals = useLoad(() => get<Hospital[]>('/api/hospitals')).data ?? [];
   const usesHospitals = data.schedule.services.some((s) => s.hospitalIds?.length);
   const hasCarry = Object.values(report.carry ?? {}).some((c) => SHIFT_KINDS.some((k) => Math.abs(c[k]) >= 0.5));

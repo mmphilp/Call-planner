@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, patch, post, type Flag, type Period, type Report, type RequestRow, type Schedule, type User, type Trade } from '../api';
 import { useMe } from '../me';
+import { usePersisted } from '../usePersisted';
 import { useLoad } from '../useLoad';
 import { ChangesTab } from './ChangesTab';
 import { FairnessTab } from './FairnessTab';
@@ -27,7 +28,9 @@ type Tab = 'overview' | 'requests' | 'schedule' | 'review' | 'swaps' | 'changes'
 export function PeriodPage() {
   const { id } = useParams();
   const { isSuper } = useMe();
-  const [tab, setTab] = useState<Tab>(isSuper ? 'overview' : 'schedule');
+  const defaultTab: Tab = isSuper ? 'overview' : 'schedule';
+  // The tab you were on is remembered for each schedule.
+  const [tab, setTab] = usePersisted<Tab>(`tab:${id}`, defaultTab, (v) => typeof v === 'string');
   const { data, error, reload } = useLoad<PeriodData>(
     async () => {
       const [schedule, requests, report, users, trades, flags] = await Promise.all([
@@ -49,6 +52,27 @@ export function PeriodPage() {
   const pending = data.requests.filter((r) => r.status === 'pending').length;
   const swapsWaiting = data.trades.filter((t) => t.status === 'accepted' && t.canDecide).length;
   const openFlags = data.flags.filter((f) => f.status === 'open').length;
+
+  const tabs = (
+          [
+            ['overview', 'Overview'],
+            ['requests', `Requests${pending ? ` (${pending})` : ''}`],
+            ['schedule', 'Schedule'],
+            ['review', `Review & sign-off${openFlags ? ` (${openFlags})` : ''}`],
+            ['swaps', `Swaps${swapsWaiting ? ` (${swapsWaiting})` : ''}`],
+            ['changes', 'Changes'],
+            ['fairness', 'Fairness'],
+            ['rules', 'Rules'],
+          ] as [Tab, string][]
+        )
+          // Team admins work on their weekday schedule; period setup stays with the overall admin.
+          .filter(([t]) => isSuper || t === 'requests' || t === 'schedule' || t === 'review' || t === 'swaps' || t === 'fairness')
+          // Review & sign-off appears once the schedule is being built.
+          .filter(([t]) => t !== 'review' || (p.status !== 'draft' && p.status !== 'open'))
+          // The change log is for the overall admin, once the schedule has been published.
+          .filter(([t]) => t !== 'changes' || (isSuper && p.status !== 'draft' && p.status !== 'open'));
+  // A remembered tab that isn't shown here (e.g. Review before the schedule is built) falls back to the default.
+  const shownTab = tabs.some(([t]) => t === tab) ? tab : defaultTab;
 
   return (
     <>
@@ -72,38 +96,20 @@ export function PeriodPage() {
       </div>
       {isSuper && data.schedule.shiftsOutOfDate && <OutOfDate period={p} reload={reload} />}
       <div className="tabs">
-        {(
-          [
-            ['overview', 'Overview'],
-            ['requests', `Requests${pending ? ` (${pending})` : ''}`],
-            ['schedule', 'Schedule'],
-            ['review', `Review & sign-off${openFlags ? ` (${openFlags})` : ''}`],
-            ['swaps', `Swaps${swapsWaiting ? ` (${swapsWaiting})` : ''}`],
-            ['changes', 'Changes'],
-            ['fairness', 'Fairness'],
-            ['rules', 'Rules'],
-          ] as [Tab, string][]
-        )
-          // Team admins work on their weekday schedule; period setup stays with the overall admin.
-          .filter(([t]) => isSuper || t === 'requests' || t === 'schedule' || t === 'review' || t === 'swaps' || t === 'fairness')
-          // Review & sign-off appears once the schedule is being built.
-          .filter(([t]) => t !== 'review' || (p.status !== 'draft' && p.status !== 'open'))
-          // The change log is for the overall admin, once the schedule has been published.
-          .filter(([t]) => t !== 'changes' || (isSuper && p.status !== 'draft' && p.status !== 'open'))
-          .map(([t, label]) => (
-          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+        {tabs.map(([t, label]) => (
+          <button key={t} className={shownTab === t ? 'active' : ''} onClick={() => setTab(t)}>
             {label}
           </button>
         ))}
       </div>
-      {tab === 'overview' && <Overview data={data} reload={reload} goTo={setTab} />}
-      {tab === 'requests' && <RequestsTab data={data} reload={reload} />}
-      {tab === 'schedule' && <ScheduleTab data={data} reload={reload} />}
-      {tab === 'review' && <ReviewTab data={data} reload={reload} />}
-      {tab === 'changes' && isSuper && <ChangesTab periodId={p.id} />}
-      {tab === 'swaps' && <SwapsTab data={data} reload={reload} />}
-      {tab === 'fairness' && <FairnessTab data={data} />}
-      {tab === 'rules' && <RulesTab period={p} reload={reload} />}
+      {shownTab === 'overview' && <Overview data={data} reload={reload} goTo={setTab} />}
+      {shownTab === 'requests' && <RequestsTab data={data} reload={reload} />}
+      {shownTab === 'schedule' && <ScheduleTab data={data} reload={reload} />}
+      {shownTab === 'review' && <ReviewTab data={data} reload={reload} />}
+      {shownTab === 'changes' && isSuper && <ChangesTab periodId={p.id} />}
+      {shownTab === 'swaps' && <SwapsTab data={data} reload={reload} />}
+      {shownTab === 'fairness' && <FairnessTab data={data} />}
+      {shownTab === 'rules' && <RulesTab period={p} reload={reload} />}
     </>
   );
 }
