@@ -25,8 +25,8 @@ const userFields = z.object({
   password: z.string().min(8),
   /** Must choose a new password at next sign-in. */
   mustChangePassword: z.boolean(),
-  /** Occasional cover: put on shifts by hand only, never by the optimizer. */
-  occasional: z.boolean(),
+  /** Services they can be put on by hand when needed (occasional cover); the optimizer never uses them there. */
+  occasionalServiceIds: z.array(z.string()),
 });
 const userBody = userFields.extend({
   // Internal default (seed data, the first admin); accounts created in the console always must change it.
@@ -35,7 +35,7 @@ const userBody = userFields.extend({
   fte: userFields.shape.fte.default(1),
   active: userFields.shape.active.default(true),
   takesCall: userFields.shape.takesCall.default(true),
-  occasional: userFields.shape.occasional.default(false),
+  occasionalServiceIds: userFields.shape.occasionalServiceIds.default([]),
   serviceIds: userFields.shape.serviceIds.default([]),
   adminServiceIds: userFields.shape.adminServiceIds.default([]),
 });
@@ -77,8 +77,8 @@ export function createUser(db: Db, input: z.input<typeof userBody>) {
   const id = randomUUID();
   transaction(db, () => {
     db.prepare(
-      `INSERT INTO users (id, email, name, password_hash, role, fte, active, takes_call, phone, calendar_token, must_change_password, occasional)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (id, email, name, password_hash, role, fte, active, takes_call, phone, calendar_token, must_change_password)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       u.email,
@@ -91,9 +91,8 @@ export function createUser(db: Db, input: z.input<typeof userBody>) {
       u.phone ?? null,
       newCalendarToken(),
       u.mustChangePassword ? 1 : 0,
-      u.occasional ? 1 : 0,
     );
-    setUserServices(db, id, u.serviceIds);
+    setUserServices(db, id, u.serviceIds, u.occasionalServiceIds);
     setUserAdminServices(db, id, u.adminServiceIds);
   });
   return getUser(db, id)!;
@@ -174,7 +173,6 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
         fte: body.fte,
         active: body.active === undefined ? undefined : body.active ? 1 : 0,
         takes_call: body.takesCall === undefined ? undefined : body.takesCall ? 1 : 0,
-        occasional: body.occasional === undefined ? undefined : +body.occasional,
         phone: body.phone,
         password_hash: body.password ? hashPassword(body.password) : undefined,
         // A password the admin set for someone else is temporary; it can also be flagged directly.
@@ -188,7 +186,9 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
       for (const [col, val] of Object.entries(cols)) {
         if (val !== undefined) db.prepare(`UPDATE users SET ${col} = ? WHERE id = ?`).run(val as any, req.params.id);
       }
-      if (body.serviceIds) setUserServices(db, req.params.id, body.serviceIds);
+      if (body.serviceIds || body.occasionalServiceIds) {
+        setUserServices(db, req.params.id, body.serviceIds ?? existing.serviceIds, body.occasionalServiceIds ?? existing.occasionalServiceIds);
+      }
       if (body.adminServiceIds) setUserAdminServices(db, req.params.id, body.adminServiceIds);
     });
     return getUser(db, req.params.id);

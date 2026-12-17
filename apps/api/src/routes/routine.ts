@@ -64,7 +64,7 @@ export function routineRoutes(app: FastifyInstance, db: Db) {
         body.weekday,
       );
     } else {
-      const covers = db.prepare('SELECT 1 FROM user_services WHERE user_id = ? AND service_id = ?').get(body.userId, body.serviceId);
+      const covers = db.prepare('SELECT 1 FROM user_services WHERE user_id = ? AND service_id = ? AND occasional = 0').get(body.userId, body.serviceId);
       if (!covers) throw httpError(400, 'That surgeon is not set up to cover this service');
       db.prepare(
         `INSERT INTO routine_days (service_id, kind, weekday, user_id) VALUES (?, ?, ?, ?)

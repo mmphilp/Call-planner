@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS user_services (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  -- 1: occasional cover only (put on by hand, never by the optimizer).
+  occasional INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, service_id)
 );
 
@@ -304,6 +306,13 @@ function migrate(db: Db) {
   const requestCols = (db.prepare('PRAGMA table_info(requests)').all() as { name: string }[]).map((c) => c.name);
   if (!requestCols.includes('start_time')) db.exec(`ALTER TABLE requests ADD COLUMN start_time TEXT NOT NULL DEFAULT ''`);
   if (!userCols.includes('occasional')) db.exec('ALTER TABLE users ADD COLUMN occasional INTEGER NOT NULL DEFAULT 0');
+  // Occasional cover is now per service: a surgeon marked "occasional cover
+  // only" becomes occasional in every service they had. (users.occasional is no longer used.)
+  const userServiceCols = (db.prepare('PRAGMA table_info(user_services)').all() as { name: string }[]).map((c) => c.name);
+  if (!userServiceCols.includes('occasional')) {
+    db.exec('ALTER TABLE user_services ADD COLUMN occasional INTEGER NOT NULL DEFAULT 0');
+    db.exec('UPDATE user_services SET occasional = 1 WHERE user_id IN (SELECT id FROM users WHERE occasional = 1)');
+  }
   const shiftCols = (db.prepare('PRAGMA table_info(shifts)').all() as { name: string }[]).map((c) => c.name);
   if (!shiftCols.includes('covered_by')) db.exec('ALTER TABLE shifts ADD COLUMN covered_by TEXT');
   const serviceCols = (db.prepare('PRAGMA table_info(services)').all() as { name: string }[]).map((c) => c.name);

@@ -44,6 +44,7 @@ import {
   isLive,
   isVisible,
   LIVE_SQL,
+  occasionalCheck,
   REVIEW_SQL,
   type Period,
   type User,
@@ -104,8 +105,10 @@ interface HolidayOccurrence {
   }[];
 }
 
-/** SQL: the assignment isn't an occasional-cover surgeon's (those are only changed by hand). */
-const NOT_OCCASIONAL = 'user_id NOT IN (SELECT id FROM users WHERE occasional = 1)';
+/** SQL: the assignment isn't occasional cover (a surgeon in a service they only cover occasionally; only changed by hand). */
+const NOT_OCCASIONAL = `NOT EXISTS (
+  SELECT 1 FROM user_services us JOIN shifts sh ON sh.id = assignments.shift_id
+  WHERE us.user_id = assignments.user_id AND us.service_id = sh.service_id AND us.occasional = 1)`;
 
 export function periodRoutes(app: FastifyInstance, db: Db) {
   /** Load a period the current user is allowed to see. */
@@ -391,7 +394,7 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     const pool = optimizerPool(db);
     const inPool = new Set(pool.map((u) => u.id));
     // Occasional cover is only ever put on by hand: keep those shifts as they are.
-    const occasional = new Set(callPool(db).filter((u) => u.occasional).map((u) => u.id));
+    const isOccasional = occasionalCheck(db);
 
     const services = listServices(db);
     const all = nameShifts(applyTeamRules(poolShifts(db, p.id), services), p.holidays);
@@ -405,8 +408,10 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     // Shifts outside the scope keep their current assignee (and still count
     // for rest rules and fairness); unfilled ones there are left alone.
     const fixed = current.filter((a) => shiftById.has(a.shiftId) && !scopedIds.has(a.shiftId));
-    const lockedInScope = current.filter((a) => (a.locked || occasional.has(a.userId)) && scopedIds.has(a.shiftId));
-    const open = scoped.filter((s) => !byShift.get(s.id)?.locked && !occasional.has(byShift.get(s.id)?.userId ?? ''));
+    const occasionalCover = (a: { shiftId: string; userId: string } | undefined) =>
+      !!a && isOccasional(a.userId, shiftById.get(a.shiftId)?.serviceId ?? '');
+    const lockedInScope = current.filter((a) => (a.locked || occasionalCover(a)) && scopedIds.has(a.shiftId));
+    const open = scoped.filter((s) => !byShift.get(s.id)?.locked && !occasionalCover(byShift.get(s.id)));
     const fixedIds = new Set(fixed.map((a) => a.shiftId));
     const common = {
       surgeons: pool,

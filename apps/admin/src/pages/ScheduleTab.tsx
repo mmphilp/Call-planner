@@ -229,6 +229,8 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
     // While previewing an option, its own shifts can be changed (in the option, not saved).
     const canEdit = canEditShift(shift) && !isViewer && (!previewOpt || inOptionScope(shift));
     const eligible = pool.filter((u) => u.serviceIds.includes(shift.serviceId));
+    // Surgeons who only cover this service occasionally: put on by hand.
+    const occasional = pool.filter((u) => !u.serviceIds.includes(shift.serviceId) && u.occasionalServiceIds?.includes(shift.serviceId));
     const flag = (uid: string) => {
       const rs = requests.filter((r) => r.userId === uid && r.status !== 'denied' && touches(r, shift));
       if (rs.some((r) => r.type === 'unavailable' && r.status === 'approved')) return ' — OFF';
@@ -261,10 +263,15 @@ export function ScheduleTab({ data, reload }: { data: PeriodData; reload: () => 
           }}
         >
           <option value="">{shift.kind === 'weekend' ? '— weekend —' : '—'}</option>
-          {a && !eligible.some((u) => u.id === a.userId) && (
+          {a && !eligible.some((u) => u.id === a.userId) && !occasional.some((u) => u.id === a.userId) && (
             <option value={a.userId}>{nameOf.get(a.userId)} {a.source === 'backup' ? '(cross-cover)' : '(not eligible)'}</option>
           )}
           {eligible.map((u) => <option key={u.id} value={u.id}>{u.name}{flag(u.id)}</option>)}
+          {occasional.length > 0 && (
+            <optgroup label="Occasional cover">
+              {occasional.map((u) => <option key={u.id} value={u.id}>{u.name}{flag(u.id)}</option>)}
+            </optgroup>
+          )}
           {!previewOpt && <option value={LOCUM}>Locum / outside cover…</option>}
         </select>
         {a && !previewOpt && (

@@ -27,12 +27,15 @@ export interface User {
   active: boolean;
   takesCall: boolean;
   phone: string | null;
+  /** Services they cover: the optimizer schedules them here and they get a fair share. */
   serviceIds: string[];
+  /** Services they can be put on by hand when needed; the optimizer never uses them there. */
+  occasionalServiceIds: string[];
   /** Services whose weekday call this user manages (team admin). */
   adminServiceIds: string[];
   /** Must choose a new password before using the app (new account, or the admin set or reset it). */
   mustChangePassword: boolean;
-  /** Occasional cover only: can be put on shifts by hand, but the optimizer never schedules them or gives them a fair share. */
+  /** Occasional cover only (no services of their own, only occasional ones): no fair share. */
   occasional: boolean;
 }
 
@@ -66,10 +69,9 @@ export interface RequestRow extends CallRequest {
 }
 
 function toUser(db: Db, r: Row): User {
-  const serviceIds = db
-    .prepare('SELECT service_id FROM user_services WHERE user_id = ?')
-    .all(r.id)
-    .map((s: Row) => s.service_id as string);
+  const services = db.prepare('SELECT service_id, occasional FROM user_services WHERE user_id = ?').all(r.id) as Row[];
+  const serviceIds = services.filter((s) => !s.occasional).map((s) => s.service_id as string);
+  const occasionalServiceIds = services.filter((s) => s.occasional).map((s) => s.service_id as string);
   const adminServiceIds = db
     .prepare('SELECT service_id FROM service_admins WHERE user_id = ?')
     .all(r.id)
@@ -84,9 +86,10 @@ function toUser(db: Db, r: Row): User {
     takesCall: !!r.takes_call,
     phone: r.phone ?? null,
     serviceIds,
+    occasionalServiceIds,
     adminServiceIds,
     mustChangePassword: !!r.must_change_password,
-    occasional: !!r.occasional,
+    occasional: !serviceIds.length && occasionalServiceIds.length > 0,
   };
 }
 
@@ -104,10 +107,13 @@ export function listUsers(db: Db): User[] {
   return (db.prepare('SELECT * FROM users').all() as Row[]).map((r) => toUser(db, r)).sort((a, b) => byLastName(a.name, b.name));
 }
 
-export function setUserServices(db: Db, userId: string, serviceIds: string[]) {
+/** A surgeon's services, and the ones they only cover occasionally (a service is one or the other). */
+export function setUserServices(db: Db, userId: string, serviceIds: string[], occasionalServiceIds: string[] = []) {
   db.prepare('DELETE FROM user_services WHERE user_id = ?').run(userId);
-  const ins = db.prepare('INSERT INTO user_services (user_id, service_id) VALUES (?, ?)');
-  for (const s of new Set(serviceIds)) ins.run(userId, s);
+  const ins = db.prepare('INSERT INTO user_services (user_id, service_id, occasional) VALUES (?, ?, ?)');
+  const primary = new Set(serviceIds);
+  for (const s of primary) ins.run(userId, s, 0);
+  for (const s of new Set(occasionalServiceIds)) if (!primary.has(s)) ins.run(userId, s, 1);
 }
 
 export function setUserAdminServices(db: Db, userId: string, serviceIds: string[]) {
@@ -135,23 +141,37 @@ export function listRoutine(db: Db): RoutineDay[] {
 
 /** Surgeons who take part in the call pool, in the optimizer's shape. */
 /**
- * Everyone who can be on call, for checking a schedule. Occasional-cover
- * surgeons are included (their shifts are checked against the rules) with no
- * fair share.
+ * Everyone who can be on call, for checking a schedule. Fair shares come from
+ * each surgeon's own services; occasional services only make hand-picked
+ * shifts there allowed (and they count for the rules). Surgeons with only
+ * occasional services have no fair share.
  */
-export function callPool(db: Db): (Surgeon & { occasional: boolean })[] {
+export function callPool(db: Db): (Surgeon & { occasional: boolean; occasionalServiceIds: string[] })[] {
   return listUsers(db)
     .filter((u) => u.active && u.takesCall)
-    .map((u) => ({ id: u.id, name: u.name, fte: u.occasional ? 0 : u.fte, serviceIds: u.serviceIds, occasional: u.occasional }));
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      fte: u.occasional ? 0 : u.fte,
+      serviceIds: u.serviceIds,
+      occasionalServiceIds: u.occasionalServiceIds,
+      occasional: u.occasional,
+    }));
 }
 
 /**
- * The call pool as the optimizer sees it: occasional-cover surgeons can't be
- * picked for anything (no services), but shifts already given to them by hand
- * stay theirs and count for rest rules.
+ * The call pool as the optimizer sees it: it only picks surgeons for their
+ * own services. Shifts given to them by hand in an occasional service stay
+ * theirs and count for rest rules.
  */
 export function optimizerPool(db: Db): Surgeon[] {
-  return callPool(db).map(({ occasional, ...u }) => (occasional ? { ...u, serviceIds: [] } : u));
+  return callPool(db).map(({ occasional: _, ...u }) => u);
+}
+
+/** Is this assignment occasional cover (the surgeon only covers that service occasionally)? */
+export function occasionalCheck(db: Db): (userId: string, serviceId: string) => boolean {
+  const occ = new Map(listUsers(db).map((u) => [u.id, new Set(u.occasionalServiceIds)]));
+  return (userId, serviceId) => !!occ.get(userId)?.has(serviceId);
 }
 
 export function toService(

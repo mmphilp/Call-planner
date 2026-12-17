@@ -22,12 +22,15 @@ export interface User {
   active: boolean;
   takesCall: boolean;
   phone: string | null;
+  /** Services they cover: the optimizer schedules them here and they get a fair share. */
   serviceIds: string[];
+  /** Services they can be put on by hand when needed; the optimizer never uses them there. */
+  occasionalServiceIds: string[];
   /** Services whose weekday call this user manages (team admin). */
   adminServiceIds: string[];
   /** Must choose a new password before using the app or console. */
   mustChangePassword?: boolean;
-  /** Occasional cover: put on shifts by hand only; the optimizer never schedules them. */
+  /** Only occasional services (none of their own): no fair share. */
   occasional?: boolean;
 }
 

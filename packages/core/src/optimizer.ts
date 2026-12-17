@@ -607,7 +607,8 @@ function analyze(m: Model, requests: CallRequest[], assignments: Assignment[]) {
     if (!surgeon) return;
     lists.get(u)!.push(i);
     const backup = m.backups[shift.serviceId];
-    if (!surgeon.serviceIds.includes(shift.serviceId) && !(backup && shift.kind !== 'weekend' && surgeon.serviceIds.includes(backup))) {
+    const covers = surgeon.serviceIds.includes(shift.serviceId) || !!surgeon.occasionalServiceIds?.includes(shift.serviceId);
+    if (!covers && !(backup && shift.kind !== 'weekend' && surgeon.serviceIds.includes(backup))) {
       violations.push({
         type: 'ineligible',
         shiftIds: [shift.id],

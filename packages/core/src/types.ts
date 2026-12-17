@@ -66,8 +66,14 @@ export interface Surgeon {
   name: string;
   /** Relative share of call; 1 = full share, 0.5 = half share. */
   fte: number;
-  /** Services this surgeon can cover. */
+  /** Services this surgeon covers: their call pools, which the optimizer schedules them in. */
   serviceIds: string[];
+  /**
+   * Services they can be put on by hand when needed (occasional cover). The
+   * optimizer never schedules them there, and these give no fair share, but
+   * shifts they take are allowed and count for the rules.
+   */
+  occasionalServiceIds?: string[];
 }
 
 export type RequestType = 'unavailable' | 'prefer_off' | 'prefer_on';

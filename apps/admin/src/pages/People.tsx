@@ -13,12 +13,22 @@ const blank: Draft = {
   takesCall: true,
   phone: '',
   serviceIds: [],
+  occasionalServiceIds: [],
   adminServiceIds: [],
   password: '',
   // New accounts always choose their own password at first sign-in.
   mustChangePassword: true,
-  occasional: false,
 };
+
+/** Tick or untick a service in one list; a service is either theirs or occasional, so it leaves the other. */
+function tick(d: Draft, list: 'serviceIds' | 'occasionalServiceIds', id: string, on: boolean): Draft {
+  const other = list === 'serviceIds' ? 'occasionalServiceIds' : 'serviceIds';
+  return {
+    ...d,
+    [list]: on ? [...d[list].filter((x) => x !== id), id] : d[list].filter((x) => x !== id),
+    [other]: on ? d[other].filter((x) => x !== id) : d[other],
+  };
+}
 
 export function PeoplePage({ currentUserId }: { currentUserId: string }) {
   const { data, error, reload } = useLoad(async () => {
@@ -38,7 +48,7 @@ export function PeoplePage({ currentUserId }: { currentUserId: string }) {
   const save = async () => {
     if (!draft) return;
     try {
-      const { id, password, ...rest } = draft;
+      const { id, password, occasional: _, ...rest } = draft;
       const body = { ...rest, phone: rest.phone || null, ...(password ? { password } : {}) };
       if (id) await patch(`/api/users/${id}`, body);
       else await post('/api/users', { ...body, password });
@@ -114,7 +124,18 @@ export function PeoplePage({ currentUserId }: { currentUserId: string }) {
               <tr key={u.id} style={u.active ? undefined : { opacity: 0.55 }}>
                 <td>{u.name}</td>
                 <td>{u.email}</td>
-                <td className="small">{u.takesCall ? u.serviceIds.map((s) => serviceName.get(s) ?? s).join(', ') || <span className="badge warn">None</span> : <span className="muted">No call</span>}</td>
+                <td className="small">
+                  {!u.takesCall ? (
+                    <span className="muted">No call</span>
+                  ) : (
+                    <>
+                      {u.serviceIds.map((s) => serviceName.get(s) ?? s).join(', ') || (!u.occasionalServiceIds?.length && <span className="badge warn">None</span>)}
+                      {u.occasionalServiceIds?.length > 0 && (
+                        <div className="muted">Occasional: {u.occasionalServiceIds.map((s) => serviceName.get(s) ?? s).join(', ')}</div>
+                      )}
+                    </>
+                  )}
+                </td>
                 <td className="num">{!u.takesCall ? '—' : u.occasional ? <span className="small muted">Occasional</span> : `${Math.round(u.fte * 100)}%`}</td>
                 <td>
                   {u.role === 'admin' ? 'Admin' : u.role === 'viewer' ? 'Viewer (app, view only)' : 'Surgeon'}
@@ -195,35 +216,44 @@ export function PeoplePage({ currentUserId }: { currentUserId: string }) {
                 )}
               </div>
               {draft.takesCall && (
-                <label className="check full">
-                  <input type="checkbox" checked={!!draft.occasional} onChange={(e) => setDraft({ ...draft, occasional: e.target.checked })} />{' '}
-                  Occasional cover only
-                  <span className="small muted">
-                    {' '}— you can put them on shifts by hand (for the services ticked below), but the optimizer never schedules them and
-                    they have no fair share.
-                  </span>
-                </label>
-              )}
-              {draft.takesCall && (
                 <fieldset className="full" style={{ border: '1px solid var(--border)', borderRadius: 6 }}>
-                  <legend className="small muted">Can cover</legend>
+                  <legend className="small muted">Their services</legend>
                   <div className="row">
                     {data.services.map((s) => (
                       <label key={s.id} className="check">
                         <input
                           type="checkbox"
                           checked={draft.serviceIds.includes(s.id)}
-                          onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              serviceIds: e.target.checked ? [...draft.serviceIds, s.id] : draft.serviceIds.filter((x) => x !== s.id),
-                            })
-                          }
+                          onChange={(e) => setDraft(tick(draft, 'serviceIds', s.id, e.target.checked))}
                         />
                         {s.name}
                       </label>
                     ))}
                   </div>
+                  <p className="small muted" style={{ margin: '6px 0 0' }}>
+                    The optimizer schedules them in these, and their call share is worked out from them.
+                  </p>
+                </fieldset>
+              )}
+              {draft.takesCall && (
+                <fieldset className="full" style={{ border: '1px solid var(--border)', borderRadius: 6 }}>
+                  <legend className="small muted">Occasional cover</legend>
+                  <div className="row">
+                    {data.services.map((s) => (
+                      <label key={s.id} className="check">
+                        <input
+                          type="checkbox"
+                          checked={draft.occasionalServiceIds.includes(s.id)}
+                          onChange={(e) => setDraft(tick(draft, 'occasionalServiceIds', s.id, e.target.checked))}
+                        />
+                        {s.name}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="small muted" style={{ margin: '6px 0 0' }}>
+                    You can put them on these by hand when needed; the optimizer never schedules them here, and Optimize and Clear leave
+                    those shifts alone. {draft.serviceIds.length ? '' : 'With no services of their own, they have no call share.'}
+                  </p>
                 </fieldset>
               )}
               {draft.role === 'surgeon' && (

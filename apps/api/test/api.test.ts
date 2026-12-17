@@ -936,10 +936,9 @@ describe('occasional cover', () => {
       email: 'locum@x.org',
       name: 'Occasional Olive',
       password: 'password123',
-      serviceIds: ['general'],
-      occasional: true,
+      occasionalServiceIds: ['general'],
     });
-    expect(occ.occasional).toBe(true);
+    expect(occ).toMatchObject({ occasional: true, serviceIds: [], occasionalServiceIds: ['general'] });
     const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
     const mine = 'general:weekend:2027-07-09';
     await call(adminToken, 'PUT', `/api/periods/${p.id}/assignments/${mine}`, { userId: occ.id, locked: false });
@@ -959,6 +958,32 @@ describe('occasional cover', () => {
     await call(adminToken, 'POST', `/api/periods/${p.id}/assignments/clear`, { kinds: ['weekend'] });
     const after = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
     expect(after.assignments.map((a: any) => a.shiftId)).toEqual([mine]);
+  }, 60_000);
+
+  it('schedules a surgeon in their own services and only by hand in their occasional ones', async () => {
+    const users = (await call(adminToken, 'GET', '/api/users')).body;
+    // Surgeon 5 covers General; make Hand occasional for them.
+    const s5 = users.find((u: any) => u.email === 's5@x.org');
+    expect(s5.serviceIds).toEqual(['general']);
+    const patched = (await call(adminToken, 'PATCH', `/api/users/${s5.id}`, { occasionalServiceIds: ['hand', 'general'] })).body;
+    // A service is one or the other: General stays theirs.
+    expect(patched).toMatchObject({ serviceIds: ['general'], occasionalServiceIds: ['hand'], occasional: false });
+
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2027, half: 2 });
+    const handDay = 'hand:day:2027-07-07';
+    await call(adminToken, 'PUT', `/api/periods/${p.id}/assignments/${handDay}`, { userId: s5.id, locked: false });
+    const opt = await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 2 });
+    expect(opt.body.violations.filter((v: any) => v.type === 'ineligible')).toEqual([]);
+    const sched = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    const theirs = sched.assignments.filter((a: any) => a.userId === s5.id).map((a: any) => a.shiftId);
+    // Still scheduled in General with a fair share there; in Hand only the shift put on by hand.
+    expect(theirs.filter((id: string) => id.startsWith('hand:'))).toEqual([handDay]);
+    expect(theirs.filter((id: string) => id.startsWith('general:')).length).toBeGreaterThan(5);
+    expect(opt.body.stats.find((x: any) => x.userId === s5.id).targets.weekend).toBeGreaterThan(0);
+    // Clearing Hand's weekdays leaves the occasional shift.
+    await call(adminToken, 'POST', `/api/periods/${p.id}/assignments/clear`, { serviceIds: ['hand'], kinds: ['day', 'night'] });
+    const after = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    expect(after.assignments.filter((a: any) => a.shiftId.startsWith('hand:')).map((a: any) => a.shiftId)).toEqual([handDay]);
   }, 60_000);
 });
 

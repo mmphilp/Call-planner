@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Occasional cover per service.** The surgeon form has two lists. **Their services** are the ones the optimizer schedules them in, and their call share is worked out from them. **Occasional cover** lists the services you can put them on by hand when needed. The optimizer never schedules them in those, and Optimize and Clear leave those shifts alone. A service can be in one list or the other, not both. A surgeon can have both kinds, for example their own Colorectal services plus occasional Specialty Coverage. With no services of their own, they have no call share, as before. Surgeons previously marked "Occasional cover only" have all their services moved to Occasional cover automatically. In the schedule dropdowns, occasional-cover surgeons are listed under **Occasional cover**. Routine weekday days are only for a surgeon's own services.
+
 ## 1.3.0
 
 - **App: "Next up" only for final call.** The red **Next up** card on My Call shows only when your next shift is published. While a schedule is out for review, its shifts are listed normally, marked Proposed.
