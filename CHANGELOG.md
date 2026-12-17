@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - **App: "Next up" only for final call.** The red **Next up** card on My Call shows only when your next shift is published. While a schedule is out for review, its shifts are listed normally, marked Proposed.
 - **Views are remembered.** Each schedule remembers which tab you were on. On the Schedule tab it also remembers the Calendar, Weekdays or Weekends view, the month, what Optimize is set to, and who's highlighted. The Requests list filter, the requests calendar month and service, and the Fairness view are remembered too. Switching tabs, going to another page or reloading brings you back to the same view. This is per browser.
