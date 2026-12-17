@@ -93,6 +93,21 @@ describe('generateShifts', () => {
     expect(shifts.find((s) => s.id === 'wk:weekend:2027-01-15')!.end).toBe('2027-01-19T07:00');
   });
 
+  it('uses a weekend service’s own hours (Friday 6pm to Monday 6am)', () => {
+    const shared: Service = {
+      id: 'wk', name: 'Specialty Coverage', coversWeekdayDay: false, coversWeekdayNight: false, coversWeekend: true,
+      weekendStart: '18:00', weekendEnd: '06:00',
+    };
+    const general: Service = { id: 'gen', name: 'General', coversWeekdayDay: true, coversWeekdayNight: true, coversWeekend: true };
+    const shifts = generateShifts({ start: '2027-01-04', end: '2027-01-24', services: [shared, general], holidays: ['2027-01-18'] });
+    const at = (id: string) => shifts.find((s) => s.id === id)!;
+    expect([at('wk:weekend:2027-01-08').start, at('wk:weekend:2027-01-08').end]).toEqual(['2027-01-08T18:00', '2027-01-11T06:00']);
+    // Other services keep 5pm–7am.
+    expect([at('gen:weekend:2027-01-08').start, at('gen:weekend:2027-01-08').end]).toEqual(['2027-01-08T17:00', '2027-01-11T07:00']);
+    // A Monday holiday still ends the long weekend at 7am Tuesday; it starts at 6pm Friday.
+    expect([at('wk:weekend:2027-01-15').start, at('wk:weekend:2027-01-15').end]).toEqual(['2027-01-15T18:00', '2027-01-19T07:00']);
+  });
+
   it('gives every weekday holiday to the weekend service only', () => {
     const colorectal: Service = { id: 'crs', name: 'Colorectal', coversWeekdayDay: true, coversWeekdayNight: true, coversWeekend: false };
     const shared: Service = { id: 'wk', name: 'Specialty Coverage', coversWeekdayDay: false, coversWeekdayNight: false, coversWeekend: true };

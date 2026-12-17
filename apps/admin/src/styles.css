@@ -240,3 +240,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 
 .sort-head { color: inherit; font: inherit; font-weight: inherit; text-decoration: none; padding: 0; }
 .sort-head:hover { color: var(--accent); }
+
+.weekend-hours { display: flex; align-items: center; gap: 4px; margin-top: 6px; white-space: nowrap; }
+.weekend-hours input { width: 108px; padding: 2px 4px; }

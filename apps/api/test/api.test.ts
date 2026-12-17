@@ -251,7 +251,7 @@ describe('locum cover', () => {
     expect(after.body.shifts.find((s: any) => s.id === weekendId).coveredBy).toBe('Dr. Locum');
     expect(after.body.assignments.find((a: any) => a.shiftId === weekendId)).toBeUndefined();
     const csv = await call(adminToken, 'GET', `/api/periods/${p.id}/export.csv`);
-    expect(csv.body).toContain('"Dr. Locum (locum)"');
+    expect(csv.body).toContain('"Dr. Locum"');
 
     await call(adminToken, 'PUT', `/api/periods/${p.id}/shifts/${weekendId}/cover`, { coveredBy: null });
     const report = await call(adminToken, 'GET', `/api/periods/${p.id}/report`);
@@ -857,7 +857,15 @@ describe('full scheduling workflow', () => {
     expect((await call(adminToken, 'POST', `/api/periods/${periodId}/optimize`, {})).status).toBe(409);
 
     const csv = await call(adminToken, 'GET', `/api/periods/${periodId}/export.csv`);
-    expect(csv.body.split('\n')[0]).toBe('"Date","Service","Shift","Start","End","Surgeon"');
+    // Excel-friendly: byte-order mark, readable times, and who's on call.
+    const lines = csv.body.split('\r\n');
+    expect(lines[0]).toBe('\ufeff"Date","Day","Service","Call","Starts","Ends","Surgeon"');
+    expect(lines.filter((l: string) => l.includes('"Weekend"')).every((l: string) => !l.endsWith('"(open)"'))).toBe(true);
+    expect(lines.find((l: string) => l.startsWith('"2027-07-02"') && l.includes('"Weekend"'))).toMatch(/"2027-07-02 17:00","2027-07-05 07:00","Surgeon 8"$/);
+    const grid = (await call(adminToken, 'GET', `/api/periods/${periodId}/export.csv?layout=grid`)).body.split('\r\n');
+    expect(grid[0]).toContain('"General - Weekend"');
+    // Saturday shows who has the weekend.
+    expect(grid.find((l: string) => l.startsWith('"2027-07-03"'))).toContain('"Surgeon 8"');
 
     const me = await call(surgeonTokens[7], 'GET', '/api/me');
     const ics = await call(null, 'GET', me.body.calendarPath);
@@ -1053,4 +1061,63 @@ describe('deleting a schedule', () => {
     expect((await call(surgeonTokens[0], 'GET', '/api/me/shifts')).body).toEqual([]);
     expect((await call(adminToken, 'GET', `/api/requests?periodId=${p.id}&all=1`)).body).toEqual([]);
   }, 30_000);
+});
+
+describe('releasing part of a schedule', () => {
+  it('splits January–June at May 1 so January–April can be published on its own', async () => {
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2028, half: 1 });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'open' });
+    // One request before the split, one across it.
+    await call(surgeonTokens[0], 'POST', '/api/requests', { periodId: p.id, type: 'unavailable', startDate: '2028-02-07', endDate: '2028-02-09' });
+    await call(surgeonTokens[1], 'POST', '/api/requests', { periodId: p.id, type: 'prefer_off', startDate: '2028-04-28', endDate: '2028-05-02' });
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'closed' });
+    await call(adminToken, 'POST', `/api/periods/${p.id}/optimize`, { seed: 1 });
+    const before = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body;
+    await call(adminToken, 'PATCH', `/api/periods/${p.id}`, { status: 'review' });
+    expect((await call(surgeonTokens[2], 'POST', `/api/periods/${p.id}/approvals`, { kind: 'surgeon' })).status).toBe(201);
+
+    expect((await call(surgeonTokens[0], 'POST', `/api/periods/${p.id}/split`, { date: '2028-05-01' })).status).toBe(403);
+    expect((await call(adminToken, 'POST', `/api/periods/${p.id}/split`, { date: '2028-01-01' })).status).toBe(400);
+    const split = await call(adminToken, 'POST', `/api/periods/${p.id}/split`, { date: '2028-05-01' });
+    expect(split.status).toBe(200);
+    const { first, second } = split.body;
+    expect([first.label, second.label]).toEqual(['January–April 2028', 'May–June 2028']);
+    expect([first.endDate, second.startDate, second.status]).toEqual(['2028-04-30', '2028-05-01', 'review']);
+
+    // Every shift and who's on it, each in the part it starts in.
+    const a = (await call(adminToken, 'GET', `/api/periods/${first.id}/schedule`)).body;
+    const b = (await call(adminToken, 'GET', `/api/periods/${second.id}/schedule`)).body;
+    expect(a.shifts.every((s: any) => s.date < '2028-05-01')).toBe(true);
+    expect(b.shifts.every((s: any) => s.date >= '2028-05-01')).toBe(true);
+    expect(a.shifts.length + b.shifts.length).toBe(before.shifts.length);
+    expect(a.assignments.length + b.assignments.length).toBe(before.assignments.length);
+    // The request across the split is in both; the other stays with January–April.
+    const reqs = async (id: string) => (await call(adminToken, 'GET', `/api/requests?periodId=${id}&all=1`)).body.map((r: any) => r.startDate);
+    expect((await reqs(first.id)).sort()).toEqual(['2028-02-07', '2028-04-28']);
+    expect(await reqs(second.id)).toEqual(['2028-04-28']);
+    // The approval stays current in both parts.
+    const approvals = (await call(surgeonTokens[2], 'GET', '/api/me/approvals')).body;
+    expect(approvals.map((x: any) => [x.periodId, x.current]).sort()).toEqual([[first.id, true], [second.id, true]].sort());
+
+    // Publish January–April only: surgeons see it as final, May–June still proposed.
+    await call(adminToken, 'PATCH', `/api/periods/${first.id}`, { status: 'published' });
+    const mine = (await call(surgeonTokens[2], 'GET', '/api/me/shifts')).body;
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.every((s: any) => s.proposed === s.date >= '2028-05-01')).toBe(true);
+    // Fairness for May–June counts January–April as earlier in the year.
+    expect((await call(adminToken, 'GET', `/api/periods/${second.id}/report`)).body.carry).toBeTruthy();
+  }, 30_000);
+
+  it('uses a weekend service’s own hours', async () => {
+    const { body: p } = await call(adminToken, 'POST', '/api/periods', { year: 2028, half: 1 });
+    expect((await call(adminToken, 'PATCH', '/api/services/general', { weekendStart: '6pm' })).status).toBe(400);
+    await call(adminToken, 'PATCH', '/api/services/general', { weekendStart: '18:00', weekendEnd: '06:00' });
+    const shifts = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body.shifts;
+    const fri = shifts.find((s: any) => s.id === 'general:weekend:2028-01-07');
+    expect([fri.start, fri.end]).toEqual(['2028-01-07T18:00', '2028-01-10T06:00']);
+    // Back to the usual 5pm–7am.
+    await call(adminToken, 'PATCH', '/api/services/general', { weekendStart: '', weekendEnd: '' });
+    const again = (await call(adminToken, 'GET', `/api/periods/${p.id}/schedule`)).body.shifts.find((s: any) => s.id === 'general:weekend:2028-01-07');
+    expect([again.start, again.end]).toEqual(['2028-01-07T17:00', '2028-01-10T07:00']);
+  });
 });

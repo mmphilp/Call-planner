@@ -6,11 +6,18 @@ import { useLoad } from '../useLoad';
 type Service = Schedule['services'][number];
 type Editable = Pick<Service, 'name' | 'color' | 'coversWeekdayDay' | 'coversWeekdayNight' | 'coversWeekend'> & {
   shortName: string;
+  /** Weekend hours "HH:MM"; empty = 17:00 Friday and 07:00 Monday. */
+  weekendStart: string;
+  weekendEnd: string;
   /** Hospitals this service covers; none = all. */
   hospitalIds: string[];
 };
 
-const FIELDS: (keyof Editable)[] = ['name', 'shortName', 'color', 'coversWeekdayDay', 'coversWeekdayNight', 'coversWeekend', 'hospitalIds'];
+const FIELDS: (keyof Editable)[] = [
+  'name', 'shortName', 'color', 'coversWeekdayDay', 'coversWeekdayNight', 'coversWeekend', 'weekendStart', 'weekendEnd', 'hospitalIds',
+];
+const DEFAULT_START = '17:00';
+const DEFAULT_END = '07:00';
 
 const blankService: Editable = {
   name: '',
@@ -20,10 +27,18 @@ const blankService: Editable = {
   coversWeekdayNight: true,
   // Most services are specialty teams covering weekdays; weekends are usually one shared service.
   coversWeekend: false,
+  weekendStart: '',
+  weekendEnd: '',
   hospitalIds: [],
 };
 
-const toDraft = (s: Service): Editable => ({ ...s, shortName: s.shortName ?? '', hospitalIds: s.hospitalIds ?? [] });
+const toDraft = (s: Service): Editable => ({
+  ...s,
+  shortName: s.shortName ?? '',
+  weekendStart: s.weekendStart ?? '',
+  weekendEnd: s.weekendEnd ?? '',
+  hospitalIds: s.hospitalIds ?? [],
+});
 const same = (a: unknown, b: unknown) =>
   Array.isArray(a) && Array.isArray(b) ? [...a].sort().join() === [...b].sort().join() : a === b;
 
@@ -122,10 +137,30 @@ export function ServicesPage() {
       </td>
     );
 
-  const coverage = (value: Editable, onChange: (field: keyof Editable, v: boolean) => void) =>
+  const coverage = (value: Editable, onChange: (field: keyof Editable, v: boolean | string) => void) =>
     (['coversWeekdayDay', 'coversWeekdayNight', 'coversWeekend'] as const).map((f) => (
       <td key={f}>
         <input type="checkbox" checked={value[f]} onChange={(e) => onChange(f, e.target.checked)} />
+        {f === 'coversWeekend' && value.coversWeekend && (
+          <div className="weekend-hours small" title="When this service's weekend starts on Friday and ends on Monday. Holidays that stretch a weekend still start or end it at 7am.">
+            <span className="muted">Fri</span>
+            <input
+              type="time"
+              step={1800}
+              value={value.weekendStart || DEFAULT_START}
+              onChange={(e) => onChange('weekendStart', e.target.value === DEFAULT_START ? '' : e.target.value)}
+              aria-label="Weekend starts Friday at"
+            />
+            <span className="muted">– Mon</span>
+            <input
+              type="time"
+              step={1800}
+              value={value.weekendEnd || DEFAULT_END}
+              onChange={(e) => onChange('weekendEnd', e.target.value === DEFAULT_END ? '' : e.target.value)}
+              aria-label="Weekend ends Monday at"
+            />
+          </div>
+        )}
       </td>
     ));
 
@@ -161,7 +196,7 @@ export function ServicesPage() {
               {hs.length > 0 && <th>Hospitals<br /><span className="small">none ticked = all</span></th>}
               <th>Weekday days<br /><span className="small">7am–5pm</span></th>
               <th>Weekday nights<br /><span className="small">5pm–7am, Mon–Thu</span></th>
-              <th>Weekend block<br /><span className="small">Fri 5pm – Mon 7am</span></th>
+              <th>Weekend block<br /><span className="small">Fri 5pm – Mon 7am unless changed</span></th>
               <th />
             </tr>
           </thead>

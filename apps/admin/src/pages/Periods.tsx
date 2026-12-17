@@ -51,7 +51,7 @@ export function PeriodsPage() {
       <div className="page-head">
         <div>
           <h1>Schedules</h1>
-          <div className="muted">Each schedule covers half a year: January–June or July–December.</div>
+          <div className="muted">Each schedule covers half a year: January–June or July–December. To release only the first months, split it from its Overview tab.</div>
         </div>
         {isSuper && periods && !creating && <button className="primary" onClick={() => setCreating(nextHalf(periods))}>New half-year</button>}
       </div>

@@ -65,11 +65,15 @@ export function generateShifts(opts: GenerateOptions): Shift[] {
   const off = new Set([...holidays, ...(opts.bridgeDays ?? [])]);
   const isOff = (d: DateStr) => extend && off.has(d) && isWeekday(d);
 
-  /** Blocks every weekend service covers, as [id date, start, end] times. */
-  const blocks: [DateStr, string, string][] = [];
+  /**
+   * Blocks every weekend service covers, as [id date, start, end] times, and
+   * whether the block starts on a plain Friday evening / ends on a plain
+   * Monday morning (where a service's own weekend hours apply).
+   */
+  const blocks: [DateStr, string, string, { fridayEvening: boolean; mondayMorning: boolean }][] = [];
   const inBlock = new Set<DateStr>();
-  const addBlock = (date: DateStr, start: string, end: string) => {
-    blocks.push([date, start, end]);
+  const addBlock = (date: DateStr, start: string, end: string, plain = { fridayEvening: false, mondayMorning: false }) => {
+    blocks.push([date, start, end, plain]);
     for (let d = start.slice(0, 10); at(d, '12:00') < end; d = addDays(d, 1)) if (at(d, '12:00') > start) inBlock.add(d);
   };
   for (const date of eachDay(opts.start, opts.end)) {
@@ -81,7 +85,10 @@ export function generateShifts(opts: GenerateOptions): Shift[] {
     while (isOff(first) && isOff(addDays(first, -1))) first = addDays(first, -1);
     let to = addDays(date, 3);
     while (isOff(to)) to = addDays(to, 1);
-    addBlock(date, isOff(date) ? at(first, DAY_START) : at(date, DAY_END), at(to, DAY_START));
+    addBlock(date, isOff(date) ? at(first, DAY_START) : at(date, DAY_END), at(to, DAY_START), {
+      fridayEvening: !isOff(date),
+      mondayMorning: to === addDays(date, 3),
+    });
   }
   if (extend) {
     // Other weekday holidays get a block of their own, 7am to 7am the next day.
@@ -105,15 +112,16 @@ export function generateShifts(opts: GenerateOptions): Shift[] {
 
   for (const service of opts.services) {
     if (!service.coversWeekend) continue;
-    for (const [date, start, end] of blocks) {
+    for (const [date, start, end, plain] of blocks) {
       const touchesHoliday = [...holidays].some((d) => at(d, '12:00') > start && at(d, '12:00') < end);
       shifts.push({
         id: shiftId(service.id, 'weekend', date),
         serviceId: service.id,
         kind: 'weekend',
         date,
-        start,
-        end,
+        // The service's own weekend hours, e.g. Friday 6pm to Monday 6am.
+        start: plain.fridayEvening && service.weekendStart ? at(date, service.weekendStart) : start,
+        end: plain.mondayMorning && service.weekendEnd ? at(end.slice(0, 10), service.weekendEnd) : end,
         holiday: touchesHoliday || undefined,
       });
     }

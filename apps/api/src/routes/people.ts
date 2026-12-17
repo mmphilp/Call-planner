@@ -51,6 +51,9 @@ const serviceFields = z.object({
   sort: z.number().int(),
   /** Hospitals this service covers; empty = all of them. */
   hospitalIds: z.array(z.string()),
+  /** Weekend hours "HH:MM" (Friday start, Monday end); empty = 5pm and 7am. */
+  weekendStart: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, 'Time must be HH:MM'),
+  weekendEnd: z.string().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, 'Time must be HH:MM'),
 });
 const serviceBody = serviceFields.extend({
   hospitalIds: serviceFields.shape.hospitalIds.default([]),
@@ -60,6 +63,8 @@ const serviceBody = serviceFields.extend({
   coversWeekdayNight: serviceFields.shape.coversWeekdayNight.default(true),
   coversWeekend: serviceFields.shape.coversWeekend.default(true),
   sort: serviceFields.shape.sort.default(0),
+  weekendStart: serviceFields.shape.weekendStart.default(''),
+  weekendEnd: serviceFields.shape.weekendEnd.default(''),
 });
 const servicePatch = serviceFields.partial();
 
@@ -234,9 +239,9 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
     const id = s.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || randomUUID();
     if (db.prepare('SELECT 1 FROM services WHERE id = ?').get(id)) throw httpError(409, 'Service already exists');
     db.prepare(
-      `INSERT INTO services (id, name, short_name, color, covers_day, covers_night, covers_weekend, sort)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, s.name, s.shortName, s.color, +s.coversWeekdayDay, +s.coversWeekdayNight, +s.coversWeekend, s.sort);
+      `INSERT INTO services (id, name, short_name, color, covers_day, covers_night, covers_weekend, weekend_start, weekend_end, sort)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, s.name, s.shortName, s.color, +s.coversWeekdayDay, +s.coversWeekdayNight, +s.coversWeekend, s.weekendStart, s.weekendEnd, s.sort);
     setServiceHospitals(db, id, s.hospitalIds);
     syncUnpublished(db);
     reply.code(201);
@@ -253,6 +258,8 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
       covers_day: s.coversWeekdayDay === undefined ? undefined : +s.coversWeekdayDay,
       covers_night: s.coversWeekdayNight === undefined ? undefined : +s.coversWeekdayNight,
       covers_weekend: s.coversWeekend === undefined ? undefined : +s.coversWeekend,
+      weekend_start: s.weekendStart,
+      weekend_end: s.weekendEnd,
       sort: s.sort,
     };
     for (const [col, val] of Object.entries(cols)) {
@@ -263,7 +270,10 @@ export function peopleRoutes(app: FastifyInstance, db: Db) {
     if (s.hospitalIds) setServiceHospitals(db, req.params.id, s.hospitalIds);
     // Coverage (and hospital) changes take effect on every unpublished schedule right away:
     // which hospitals a weekend service covers decides whose Friday nights and holidays it takes.
-    if (s.coversWeekdayDay !== undefined || s.coversWeekdayNight !== undefined || s.coversWeekend !== undefined || s.hospitalIds) {
+    if (
+      s.coversWeekdayDay !== undefined || s.coversWeekdayNight !== undefined || s.coversWeekend !== undefined || s.hospitalIds ||
+      s.weekendStart !== undefined || s.weekendEnd !== undefined
+    ) {
       syncUnpublished(db);
     }
     return getService(db, req.params.id);

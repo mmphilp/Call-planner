@@ -35,6 +35,13 @@ export interface Service {
    * this other service at the same time covers it too.
    */
   backupServiceId?: string | null;
+  /**
+   * When this service's weekend starts on Friday and ends on Monday, "HH:MM"
+   * (default 17:00 and 07:00). A holiday that stretches the weekend still
+   * starts or ends it at 7am.
+   */
+  weekendStart?: string;
+  weekendEnd?: string;
 }
 
 export interface Shift {

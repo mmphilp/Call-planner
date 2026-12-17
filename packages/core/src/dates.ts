@@ -150,3 +150,21 @@ export function requestDates(r: { startDate: DateStr; endDate: DateStr; startTim
   const from = `${longDate(r.startDate, opts)} (from ${timeOfDay(`${r.startDate}T${r.startTime}`)})`;
   return r.startDate === r.endDate ? from : `${from} – ${longDate(r.endDate, opts)}`;
 }
+
+/**
+ * A schedule's name from its dates: "January–June 2027", "May–June 2027",
+ * "May 2027", or with days when it doesn't run whole months
+ * ("January 1 – April 15, 2027").
+ */
+export function periodLabel(start: DateStr, end: DateStr): string {
+  const [ys, ms, ds] = start.split('-').map(Number);
+  const [ye, me] = end.split('-').map(Number);
+  const wholeMonths = ds === 1 && addDays(end, 1).slice(8, 10) === '01';
+  if (!wholeMonths) {
+    return ys === ye
+      ? `${MONTH_NAMES[ms - 1]} ${ds} – ${longDate(end, { weekday: false })}, ${ys}`
+      : `${longDate(start, { weekday: false, year: true })} – ${longDate(end, { weekday: false, year: true })}`;
+  }
+  if (ys !== ye) return `${MONTH_NAMES[ms - 1]} ${ys} – ${MONTH_NAMES[me - 1]} ${ye}`;
+  return ms === me ? `${MONTH_NAMES[ms - 1]} ${ys}` : `${MONTH_NAMES[ms - 1]}–${MONTH_NAMES[me - 1]} ${ys}`;
+}

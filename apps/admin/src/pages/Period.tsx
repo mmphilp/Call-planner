@@ -1,4 +1,4 @@
-import { longDate, longDateRange, mergeRules, standardHolidays, type Rules } from '@call-planner/core';
+import { addDays, longDate, longDateRange, mergeRules, periodLabel, standardHolidays, type Rules } from '@call-planner/core';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { del, get, patch, post, type Flag, type Period, type Report, type RequestRow, type Schedule, type User, type Trade } from '../api';
@@ -61,9 +61,14 @@ export function PeriodPage() {
             {p.label} <span className={`badge ${p.status}`}>{statusLabel(p)}</span>
           </h1>
         </div>
-        <a className="btn" href={`/api/periods/${p.id}/export.csv`} onClick={downloadCsv(p)}>
-          Export CSV
-        </a>
+        <div className="row">
+          <a className="btn" href={`/api/periods/${p.id}/export.csv`} onClick={downloadCsv(p, 'list')} title="One row per shift: date, service, call, hours and surgeon">
+            Export CSV
+          </a>
+          <a className="btn" href={`/api/periods/${p.id}/export.csv?layout=grid`} onClick={downloadCsv(p, 'grid')} title="One row per day, a column for each service's call">
+            Export CSV by date
+          </a>
+        </div>
       </div>
       {isSuper && data.schedule.shiftsOutOfDate && <OutOfDate period={p} reload={reload} />}
       <div className="tabs">
@@ -140,14 +145,16 @@ function OutOfDate({ period, reload }: { period: Period; reload: () => void }) {
 }
 
 /** The CSV endpoint needs the auth header, so fetch it rather than following the link. */
-function downloadCsv(p: Period) {
+function downloadCsv(p: Period, layout: 'list' | 'grid') {
   return async (e: React.MouseEvent) => {
     e.preventDefault();
-    const csv = await get<string>(`/api/periods/${p.id}/export.csv`);
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const csv = await get<string>(`/api/periods/${p.id}/export.csv${layout === 'grid' ? '?layout=grid' : ''}`);
+    // Keep the byte-order mark (reading the response drops it) so Excel shows names and dashes correctly.
+    const url = URL.createObjectURL(new Blob([csv.startsWith('\ufeff') ? csv : `\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `call-schedule-${p.year}-${p.half === 1 ? 'jan-jun' : 'jul-dec'}.csv`;
+    const name = p.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    a.download = `call-schedule-${name}${layout === 'grid' ? '-by-date' : ''}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -163,6 +170,7 @@ const STEPS: { status: Period['status']; title: string; hint: string }[] = [
 
 function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void; goTo: (t: Tab) => void }) {
   const p = data.schedule.period;
+  const { isSuper } = useMe();
   const [error, setError] = useState<string | null>(null);
   const idx = STEPS.findIndex((s) => s.status === p.status);
   const assigned = data.schedule.assignments.length;
@@ -322,6 +330,8 @@ function Overview({ data, reload, goTo }: { data: PeriodData; reload: () => void
           </button>
         </div>
       </div>
+
+      {isSuper && <SplitCard period={p} onDone={reload} />}
 
       <div className="card">
         <h2>Delete this schedule</h2>
@@ -502,5 +512,64 @@ function RulesTab({ period, reload }: { period: Period; reload: () => void }) {
         <button disabled={locked} onClick={() => setRules(mergeRules({}))}>Reset to defaults</button>
       </div>
     </>
+  );
+}
+
+/**
+ * Release part of a schedule: split it at a date (e.g. May 1) into two
+ * schedules, so the first part can go out for review and be published while
+ * the rest is still being worked on.
+ */
+function SplitCard({ period: p, onDone }: { period: Period; onDone: () => void }) {
+  // The first of each month after the schedule starts.
+  const months: string[] = [];
+  for (let d = addDays(p.startDate, 1); d <= p.endDate; d = addDays(d, 1)) if (d.endsWith('-01')) months.push(d);
+  const [at, setAt] = useState(months.at(-2) ?? months.at(-1) ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const valid = at > p.startDate && at <= p.endDate;
+  const firstLabel = valid ? periodLabel(p.startDate, addDays(at, -1)) : '';
+  const secondLabel = valid ? periodLabel(at, p.endDate) : '';
+
+  const split = async () => {
+    if (!confirm(`Split ${p.label} into ${firstLabel} and ${secondLabel}?\n\nEach becomes its own schedule, with its shifts, assignments and requests. You can then send ${firstLabel} for review and publish it on its own.`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await post(`/api/periods/${p.id}/split`, { date: at });
+      setBusy(false);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  if (!months.length && p.startDate === p.endDate) return null;
+  return (
+    <div className="card">
+      <h2>Release part of this schedule</h2>
+      <p className="muted small">
+        To send out or publish only the first months (say January–April), split the schedule at a date. You get two schedules, each with its own
+        shifts, assignments and requests; review, approvals and publishing then work on each separately. Who’s on call doesn’t change,
+        approvals stay as they were, and the fairness numbers for the later part count the earlier one.
+      </p>
+      {error && <div className="alert error">{error}</div>}
+      <div className="row">
+        <label className="row small">
+          New schedule starts
+          <select value={months.includes(at) ? at : ''} onChange={(e) => setAt(e.target.value)}>
+            {months.map((d) => <option key={d} value={d}>{longDate(d, { weekday: false })}</option>)}
+            <option value="">Another date…</option>
+          </select>
+          {!months.includes(at) || months.length === 0 ? (
+            <input type="date" min={addDays(p.startDate, 1)} max={p.endDate} value={at} onChange={(e) => setAt(e.target.value)} />
+          ) : null}
+        </label>
+        <button className="primary" disabled={!valid || busy} onClick={split}>
+          {busy ? 'Splitting…' : valid ? `Split into ${firstLabel} and ${secondLabel}` : 'Split'}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -14,13 +14,15 @@ import { bridgeDays } from './holidays';
 import { callPool, listAssignments, listPeriods, listRequests, listServices, listShifts, poolShifts, type Period } from './repo';
 
 function expectedShifts(db: Db, p: Period) {
+  // Start a week early so a long weekend that begins before this schedule
+  // (and runs into it) is seen, then keep the shifts that start in it.
   return generateShifts({
-    start: p.startDate,
+    start: addDays(p.startDate, -7),
     end: p.endDate,
     services: listServices(db),
     holidays: p.holidays.map((h) => h.date),
     bridgeDays: bridgeDays(p.holidays),
-  });
+  }).filter((s) => s.date >= p.startDate);
 }
 
 /**

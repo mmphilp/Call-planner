@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Release part of a schedule.** The Overview tab has a new **Release part of this schedule** card. Pick a date (e.g. May 1) and January–June becomes two schedules, January–April and May–June, so you can review and publish January–April on its own while you keep working on May–June. Shifts, assignments, flags, swaps and change-log entries go with the part they're in. A request that crosses the date goes into both. Review status and approvals carry over: an approval that was current stays current in both parts. For fairness, May–June counts January–April as earlier in the year.
+- **Weekend hours per service.** On the Services page, a weekend service has **Fri** start and **Mon** end times, for example 6 PM Friday to 6 AM Monday. Unpublished schedules update straight away. A holiday that stretches a weekend still starts or ends it at 7 AM, and other services keep 5 PM–7 AM.
+- **CSV export fixed.** Names and dashes no longer turn into gibberish in Excel (the file now has a byte-order mark). The list has Date, Day, Service, Call (with holiday names), Starts, Ends and Surgeon, with unfilled shifts marked "(open)". A new **Export CSV by date** gives one row per day and a column per service and call, with weekends on Saturday and Sunday too.
+- Shift building looks a week before a schedule starts, so a long weekend that crosses into it isn't covered twice.
+
 ## 1.2.0
 
 - **App: filter My Call by kind of call.** Under Upcoming / Past / Calendar there are **Days**, **Nights** and **Weekends** tick boxes. Untick any to hide that kind of call from the list, the past list and the calendar.

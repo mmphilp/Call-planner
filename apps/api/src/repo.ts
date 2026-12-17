@@ -1,5 +1,5 @@
 import {
-  halfYearLabel,
+  periodLabel,
   type Assignment,
   type CallRequest,
   type Half,
@@ -168,6 +168,8 @@ export function toService(
     weekdayMode: r.weekday_mode === 'week' ? 'week' : 'shift',
     weekdayRules: !!r.weekday_rules,
     backupServiceId: r.backup_service_id ?? null,
+    weekendStart: r.weekend_start || undefined,
+    weekendEnd: r.weekend_end || undefined,
     sort: r.sort,
   };
 }
@@ -220,7 +222,7 @@ function toPeriod(r: Row): Period {
     id: r.id,
     year: r.year,
     half: r.half,
-    label: halfYearLabel(r.year, r.half),
+    label: periodLabel(r.start_date, r.end_date),
     startDate: r.start_date,
     endDate: r.end_date,
     status: r.status,

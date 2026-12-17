@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
+  addDays,
   applyTeamRules,
   backupMap,
   coverFromBackup,
+  DAY_NAMES,
   dayOfWeek,
   DEFAULT_RULES,
   evaluateSchedule,
   halfYearRange,
+  longDate,
   optimizeSchedule,
   planWeeks,
   requestCovers,
@@ -21,6 +24,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { transaction, type Db } from '../db';
+import { splitPeriod } from '../split';
 import { calendarHolidays, defaultHolidays, nameShifts, normalizeHolidays } from '../holidays';
 import { changedShiftIds, holderOf, logShiftChange, logStatus, snapshotOnPublish } from '../changelog';
 import { carryAdjust, evaluatePeriod, lastWeekends, yearCarry, regenerate as syncRegenerate, refreshCover as syncRefreshCover, shiftsOutOfDate } from '../sync';
@@ -218,6 +222,20 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
   });
 
   app.get<{ Params: { id: string } }>('/api/periods/:id', async (req) => visiblePeriod(req, req.params.id));
+
+  /**
+   * Split a schedule at a date (e.g. May 1: January–April and May–June) so
+   * part of it can be released on its own. Overall admin only.
+   */
+  app.post<{ Params: { id: string } }>('/api/periods/:id/split', async (req) => {
+    requireAdmin(req);
+    const p = visiblePeriod(req, req.params.id);
+    const { date } = parse(z.object({ date: dateStr }), req.body);
+    if (date <= p.startDate || date > p.endDate) {
+      throw httpError(400, `Pick a date after ${longDate(p.startDate)} and no later than ${longDate(p.endDate)}`);
+    }
+    return splitPeriod(db, p, date);
+  });
 
   app.patch<{ Params: { id: string } }>('/api/periods/:id', async (req) => {
     requireAdmin(req);
@@ -647,23 +665,62 @@ export function periodRoutes(app: FastifyInstance, db: Db) {
     return { ok: true };
   });
 
-  app.get<{ Params: { id: string } }>('/api/periods/:id/export.csv', async (req, reply) => {
+  /**
+   * The schedule as a spreadsheet. `layout=list` (default): one row per
+   * shift with who's on it. `layout=grid`: one row per day, a column per
+   * service and kind of call (weekends shown on every day they cover).
+   * Starts with a byte-order mark so Excel reads names and dashes correctly.
+   */
+  app.get<{ Params: { id: string }; Querystring: { layout?: string } }>('/api/periods/:id/export.csv', async (req, reply) => {
     requireViewer(req);
     const p = visiblePeriod(req, req.params.id);
-    const services = new Map(listServices(db).map((s) => [s.id, s.name]));
+    const services = new Map(listServices(db).map((s) => [s.id, s]));
     const names = new Map(listUsers(db).map((u) => [u.id, u.name]));
     const owner = new Map(listAssignments(db, p.id).map((a) => [a.shiftId, a.userId]));
-    const label = { day: 'Day (7a–5p)', night: 'Night (5p–7a)', weekend: 'Weekend (Fri 5p–Mon 7a)' };
-    const rows = [['Date', 'Service', 'Shift', 'Start', 'End', 'Surgeon']];
-    for (const s of listShifts(db, p.id)) {
+    const shifts = nameShifts(listShifts(db, p.id), p.holidays);
+    const KIND = { day: 'Day', night: 'Night', weekend: 'Weekend' } as const;
+    const KIND_ORDER = { day: 0, night: 1, weekend: 2 } as const;
+    const who = (s: (typeof shifts)[number]) => {
+      if (s.coveredBy) return /locum/i.test(s.coveredBy) ? s.coveredBy : `${s.coveredBy} (locum)`;
       const u = owner.get(s.id);
-      const who = s.coveredBy ? `${s.coveredBy} (locum)` : u ? names.get(u) ?? '' : '';
-      rows.push([s.date, services.get(s.serviceId) ?? s.serviceId, label[s.kind], s.start, s.end, who]);
+      return u ? names.get(u) ?? '' : '';
+    };
+    const serviceName = (id: string) => services.get(id)?.name ?? id;
+    const callName = (s: (typeof shifts)[number]) =>
+      s.kind === 'weekend' && dayOfWeek(s.date) !== 5 ? `Holiday${s.holidayName ? ` (${s.holidayName})` : ''}` :
+      `${KIND[s.kind]}${s.holidayName ? ` (${s.holidayName})` : ''}`;
+    // "2027-01-08 17:00": spreadsheets read this as a date and time.
+    const when = (t: string) => t.replace('T', ' ');
+    const rows: string[][] = [];
+    if (req.query.layout === 'grid') {
+      const columns = [...new Set(shifts.map((s) => `${s.serviceId}|${s.kind === 'weekend' ? 'weekend' : s.kind}`))]
+        .map((k) => k.split('|') as [string, ShiftKind])
+        .sort((a, b) => serviceName(a[0]).localeCompare(serviceName(b[0])) || KIND_ORDER[a[1]] - KIND_ORDER[b[1]]);
+      rows.push(['Date', 'Day', ...columns.map(([sid, kind]) => `${serviceName(sid)} - ${KIND[kind]}`)]);
+      const cell = new Map<string, string>();
+      for (const s of shifts) {
+        const name = who(s) || '(open)';
+        // Weekends and holiday blocks: on each day they cover.
+        const last = s.kind === 'weekend' ? addDays(s.end.slice(0, 10), -1) : s.date;
+        for (let d = s.date; d <= last; d = addDays(d, 1)) cell.set(`${d}|${s.serviceId}|${s.kind}`, name);
+      }
+      for (let d = p.startDate; d <= p.endDate; d = addDays(d, 1)) {
+        rows.push([d, DAY_NAMES[dayOfWeek(d)], ...columns.map(([sid, kind]) => cell.get(`${d}|${sid}|${kind}`) ?? '')]);
+      }
+    } else {
+      rows.push(['Date', 'Day', 'Service', 'Call', 'Starts', 'Ends', 'Surgeon']);
+      const sorted = [...shifts].sort(
+        (a, b) => a.date.localeCompare(b.date) || serviceName(a.serviceId).localeCompare(serviceName(b.serviceId)) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind],
+      );
+      for (const s of sorted) {
+        rows.push([s.date, DAY_NAMES[dayOfWeek(s.date)], serviceName(s.serviceId), callName(s), when(s.start), when(s.end), who(s) || '(open)']);
+      }
     }
-    const csv = rows.map((r) => r.map((c) => `"${c.replaceAll('"', '""')}"`).join(',')).join('\n');
+    const csv = '\ufeff' + rows.map((r) => r.map((c) => `"${c.replaceAll('"', '""')}"`).join(',')).join('\r\n') + '\r\n';
+    const file = p.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     reply
       .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', `attachment; filename="call-schedule-${p.year}-h${p.half}.csv"`);
+      .header('content-disposition', `attachment; filename="call-schedule-${file}${req.query.layout === 'grid' ? '-by-date' : ''}.csv"`);
     return csv;
   });
 

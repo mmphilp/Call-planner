@@ -6,7 +6,7 @@ import type { Db } from '../db';
 import { canEditService, canView, httpError, me, parse } from '../http';
 import { anyInReview, getPeriod, inReview, isLive, isVisible, listServices, listUsers, type Period, type User } from '../repo';
 
-interface ApprovalRow {
+export interface ApprovalRow {
   period_id: string;
   kind: 'surgeon' | 'service';
   subject: string;
@@ -17,6 +17,56 @@ interface ApprovalRow {
 }
 
 const hash = (parts: string[]) => createHash('sha1').update(parts.join('\n')).digest('hex');
+
+/** Older approvals: one fingerprint of every shift they're on in this period. */
+export const legacyPrintOf = (db: Db, periodId: string, userId: string) =>
+  hash(
+    (
+      db
+        .prepare('SELECT s.id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND a.user_id = ? ORDER BY s.id')
+        .all(periodId, userId) as { id: string }[]
+    ).map((r) => r.id),
+  );
+/**
+ * What a surgeon's approval covers, per service they can see (out for
+ * review or published): the shifts they're on in it. Services are sent for
+ * review at different times, so each is approved (and goes stale) on its own.
+ */
+export const surgeonPrintsOf = (db: Db, p: Period, userId: string): Record<string, string> => {
+  const user = listUsers(db).find((u) => u.id === userId);
+  const rows = db
+    .prepare('SELECT s.id, s.service_id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND a.user_id = ? ORDER BY s.id')
+    .all(p.id, userId) as { id: string; service_id: string }[];
+  const ids = new Set([...(user?.serviceIds ?? []), ...rows.map((r) => r.service_id)]);
+  const out: Record<string, string> = {};
+  for (const sid of ids) {
+    if (!isVisible(p, sid)) continue;
+    out[sid] = hash(rows.filter((r) => r.service_id === sid).map((r) => r.id));
+  }
+  return out;
+};
+/** Is this approval still good for one service (or, with no service, for everything they can see)? */
+export const approvedForOf = (db: Db, p: Period, row: ApprovalRow, current: Record<string, string>, serviceId?: string) => {
+  if (!row.fingerprint.startsWith('{')) return row.fingerprint === legacyPrintOf(db, p.id, row.subject);
+  const stored = JSON.parse(row.fingerprint) as Record<string, string>;
+  const keys = serviceId ? [serviceId] : Object.keys(current);
+  return keys.every((k) => stored[k] !== undefined && stored[k] === current[k]);
+};
+/** Did this approval cover the service at all (it was out for review then)? */
+const covered = (row: ApprovalRow, serviceId: string) =>
+  !row.fingerprint.startsWith('{') || (JSON.parse(row.fingerprint) as Record<string, string>)[serviceId] !== undefined;
+/** What a service approval covers: who's on each of the service's shifts. */
+export const servicePrintOf = (db: Db, periodId: string, serviceId: string) =>
+  hash(
+    (
+      db
+        .prepare(
+          `SELECT s.id, COALESCE(a.user_id, '') AS u, COALESCE(s.covered_by, '') AS c FROM shifts s
+           LEFT JOIN assignments a ON a.shift_id = s.id WHERE s.period_id = ? AND s.service_id = ? ORDER BY s.id`,
+        )
+        .all(periodId, serviceId) as { id: string; u: string; c: string }[]
+    ).map((r) => `${r.id}=${r.u}|${r.c}`),
+  );
 
 /**
  * Per-service publishing and sign-offs.
@@ -32,55 +82,11 @@ const hash = (parts: string[]) => createHash('sha1').update(parts.join('\n')).di
  *   a team scheduler sees their own services and the surgeons in them.
  */
 export function signoffRoutes(app: FastifyInstance, db: Db) {
-  /** Older approvals: one fingerprint of every shift they're on in this period. */
-  const legacyPrint = (periodId: string, userId: string) =>
-    hash(
-      (
-        db
-          .prepare('SELECT s.id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND a.user_id = ? ORDER BY s.id')
-          .all(periodId, userId) as { id: string }[]
-      ).map((r) => r.id),
-    );
-  /**
-   * What a surgeon's approval covers, per service they can see (out for
-   * review or published): the shifts they're on in it. Services are sent for
-   * review at different times, so each is approved (and goes stale) on its own.
-   */
-  const surgeonPrints = (p: Period, userId: string): Record<string, string> => {
-    const user = listUsers(db).find((u) => u.id === userId);
-    const rows = db
-      .prepare('SELECT s.id, s.service_id FROM assignments a JOIN shifts s ON s.id = a.shift_id WHERE s.period_id = ? AND a.user_id = ? ORDER BY s.id')
-      .all(p.id, userId) as { id: string; service_id: string }[];
-    const ids = new Set([...(user?.serviceIds ?? []), ...rows.map((r) => r.service_id)]);
-    const out: Record<string, string> = {};
-    for (const sid of ids) {
-      if (!isVisible(p, sid)) continue;
-      out[sid] = hash(rows.filter((r) => r.service_id === sid).map((r) => r.id));
-    }
-    return out;
-  };
-  /** Is this approval still good for one service (or, with no service, for everything they can see)? */
-  const approvedFor = (p: Period, row: ApprovalRow, current: Record<string, string>, serviceId?: string) => {
-    if (!row.fingerprint.startsWith('{')) return row.fingerprint === legacyPrint(p.id, row.subject);
-    const stored = JSON.parse(row.fingerprint) as Record<string, string>;
-    const keys = serviceId ? [serviceId] : Object.keys(current);
-    return keys.every((k) => stored[k] !== undefined && stored[k] === current[k]);
-  };
-  /** Did this approval cover the service at all (it was out for review then)? */
-  const covered = (row: ApprovalRow, serviceId: string) =>
-    !row.fingerprint.startsWith('{') || (JSON.parse(row.fingerprint) as Record<string, string>)[serviceId] !== undefined;
-  /** What a service approval covers: who's on each of the service's shifts. */
-  const servicePrint = (periodId: string, serviceId: string) =>
-    hash(
-      (
-        db
-          .prepare(
-            `SELECT s.id, COALESCE(a.user_id, '') AS u, COALESCE(s.covered_by, '') AS c FROM shifts s
-             LEFT JOIN assignments a ON a.shift_id = s.id WHERE s.period_id = ? AND s.service_id = ? ORDER BY s.id`,
-          )
-          .all(periodId, serviceId) as { id: string; u: string; c: string }[]
-      ).map((r) => `${r.id}=${r.u}|${r.c}`),
-    );
+  const legacyPrint = (periodId: string, userId: string) => legacyPrintOf(db, periodId, userId);
+  const surgeonPrints = (p: Period, userId: string) => surgeonPrintsOf(db, p, userId);
+  const approvedFor = (p: Period, row: ApprovalRow, current: Record<string, string>, serviceId?: string) =>
+    approvedForOf(db, p, row, current, serviceId);
+  const servicePrint = (periodId: string, serviceId: string) => servicePrintOf(db, periodId, serviceId);
 
   const approval = (periodId: string, kind: 'surgeon' | 'service', subject: string) =>
     db.prepare('SELECT * FROM approvals WHERE period_id = ? AND kind = ? AND subject = ?').get(periodId, kind, subject) as ApprovalRow | undefined;

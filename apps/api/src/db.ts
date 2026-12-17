@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS services (
   weekday_rules INTEGER NOT NULL DEFAULT 1,
   -- When the team can't cover a weekday shift, this service's on-call surgeon does.
   backup_service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+  -- Weekend hours, "HH:MM": Friday start and Monday end (empty = 17:00 and 07:00).
+  weekend_start TEXT NOT NULL DEFAULT '',
+  weekend_end TEXT NOT NULL DEFAULT '',
   sort INTEGER NOT NULL DEFAULT 0
 );
 
@@ -89,8 +92,7 @@ CREATE TABLE IF NOT EXISTS periods (
   request_deadline TEXT,
   holidays_json TEXT NOT NULL DEFAULT '[]',
   rules_json TEXT NOT NULL DEFAULT '{}',
-  published_at TEXT,
-  UNIQUE (year, half)
+  published_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS shifts (
@@ -283,6 +285,18 @@ function migrate(db: Db) {
     });
     db.exec('PRAGMA foreign_keys = ON');
   }
+  // Schedules can be split (e.g. Jan–Apr and May–Jun), so a half-year can hold more than one.
+  const periodsNow = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'periods'").get() as { sql: string }).sql;
+  if (/UNIQUE\s*\(year, half\)/.test(periodsNow)) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    transaction(db, () => {
+      db.exec(periodsNow.replace(/^CREATE TABLE\s+"?periods"?/, 'CREATE TABLE periods_new').replace(/,\s*UNIQUE\s*\(year, half\)/, ''));
+      db.exec('INSERT INTO periods_new SELECT * FROM periods');
+      db.exec('DROP TABLE periods');
+      db.exec('ALTER TABLE periods_new RENAME TO periods');
+    });
+    db.exec('PRAGMA foreign_keys = ON');
+  }
   const userCols = (db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name);
   if (!userCols.includes('must_change_password')) {
     db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
@@ -297,6 +311,8 @@ function migrate(db: Db) {
     db.exec(`ALTER TABLE services ADD COLUMN weekday_mode TEXT NOT NULL DEFAULT 'shift' CHECK (weekday_mode IN ('shift', 'week'))`);
   }
   if (!serviceCols.includes('weekday_rules')) db.exec('ALTER TABLE services ADD COLUMN weekday_rules INTEGER NOT NULL DEFAULT 1');
+  if (!serviceCols.includes('weekend_start')) db.exec(`ALTER TABLE services ADD COLUMN weekend_start TEXT NOT NULL DEFAULT ''`);
+  if (!serviceCols.includes('weekend_end')) db.exec(`ALTER TABLE services ADD COLUMN weekend_end TEXT NOT NULL DEFAULT ''`);
   if (!serviceCols.includes('backup_service_id')) db.exec('ALTER TABLE services ADD COLUMN backup_service_id TEXT');
   if (!serviceCols.includes('short_name')) db.exec(`ALTER TABLE services ADD COLUMN short_name TEXT NOT NULL DEFAULT ''`);
   const assignmentCols = (db.prepare('PRAGMA table_info(assignments)').all() as { name: string }[]).map((c) => c.name);
