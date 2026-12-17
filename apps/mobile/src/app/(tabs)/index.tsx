@@ -90,7 +90,9 @@ export default function MyCallScreen() {
   const months = [...all.flatMap((s) => [s.start.slice(0, 7), s.end.slice(0, 7)]), thisMonth].sort();
   const firstMonth = months[0];
   const lastMonth = months.at(-1)!;
-  const [next, ...rest] = shifts;
+  // "Next up" is only for a final (published) shift; proposed ones are listed like the rest.
+  const next = shifts[0] && !shifts[0].proposed ? shifts[0] : undefined;
+  const rest = next ? shifts.slice(1) : shifts;
   const byMonth = new Map<string, MyShift[]>();
   for (const s of rest) {
     const key = monthLabel(s.date);
@@ -183,7 +185,7 @@ export default function MyCallScreen() {
         <Pressable accessibilityRole="button" onPress={() => openShift(next)}>
         <Card style={{ backgroundColor: t.accent, borderColor: t.accent }}>
           <T size={13} bold style={{ color: t.accentText, opacity: 0.85 }}>
-            {next.proposed ? 'NEXT UP · PROPOSED' : 'NEXT UP'}
+            NEXT UP
           </T>
           <T size={24} bold style={{ color: t.accentText, marginTop: 4 }}>
             {longDate(next.date)}

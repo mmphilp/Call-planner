@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **App: "Next up" only for final call.** The red **Next up** card on My Call shows only when your next shift is published. While a schedule is out for review, its shifts are listed normally, marked Proposed.
 - **Views are remembered.** Each schedule remembers which tab you were on. On the Schedule tab it also remembers the Calendar, Weekdays or Weekends view, the month, what Optimize is set to, and who's highlighted. The Requests list filter, the requests calendar month and service, and the Fairness view are remembered too. Switching tabs, going to another page or reloading brings you back to the same view. This is per browser.
 - **Release part of a schedule.** The Overview tab has a new **Release part of this schedule** card. Pick a date (e.g. May 1) and January–June becomes two schedules, January–April and May–June, so you can review and publish January–April on its own while you keep working on May–June. Shifts, assignments, flags, swaps and change-log entries go with the part they're in. A request that crosses the date goes into both. Review status and approvals carry over: an approval that was current stays current in both parts. For fairness, May–June counts January–April as earlier in the year.
 - **Weekend hours per service.** On the Services page, a weekend service has **Fri** start and **Mon** end times, for example 6 PM Friday to 6 AM Monday. Unpublished schedules update straight away. A holiday that stretches a weekend still starts or ends it at 7 AM, and other services keep 5 PM–7 AM.
